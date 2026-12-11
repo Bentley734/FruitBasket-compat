@@ -31,7 +31,7 @@
 #define PH_MAXPAGES 8          // screens per app (pages: tabs, About); the screen file is their concatenation
 
 enum { PH_REG = 1, PH_SCR, PH_INT, PH_TEXT, PH_PING, PH_BYE, PH_PIC,   // app -> host
-       PH_ACK = 16, PH_EVENT, PH_RESET };                         // host -> app
+       PH_ACK = 16, PH_EVENT, PH_RESET, PH_PAD };                 // host -> app
 
 struct ph_hdr { uint8_t type, ver; uint16_t len; uint32_t token; char slug[24]; };   // token: this run of the app
 struct ph_reg { struct ph_hdr h; char name[48]; uint8_t glyph, nev, card, card_art; uint32_t screen_size; uint32_t ev[PH_MAXEV];
@@ -40,6 +40,9 @@ struct ph_reg { struct ph_hdr h; char name[48]; uint8_t glyph, nev, card, card_a
 // build: a hash of the app's default screen (its variants share it; 0 = not tracked). The game keeps the first
 // screen of a name it showed for the session: a different build of it later made the game exit (0x8b)
 #define PH_REG_SINGLE 1        // flags: one screen; its pages are panels shown by the host's page value (int 8, PhoneNav)
+#define PH_REG_DIGAMMA_ICON 2 // flags: Digamma's generation-zero image is also its home-screen icon
+#define PH_REG_DIGAMMA_SMOOTH 4 // flags: Digamma drives updates from the emulator's frame clock
+#define PH_REG_DIGAMMA_DEADLINE 8 // flags: Digamma uses its native-frame deadline on a matching host
 // pictures: key = the texture's 64-bit key, w x h, fmt (0x62 BC7) and size of the encoded pixels; sent in PIC chunks
 // card: 1 = the app wants the home-screen card (it shows its text 0, text 1, int 0 of int 1), | 2 = with transport buttons
 // (play/pause shows bit 0 of int 2 as playing; they arrive as events PH_EV_CARD + 0 prev, 1 play/pause, 2 next);
@@ -48,5 +51,11 @@ struct ph_scr { struct ph_hdr h; uint32_t off, n; uint8_t data[PH_CHUNK]; };
 struct ph_int { struct ph_hdr h; uint8_t i, pad[3]; int32_t v; };
 struct ph_text { struct ph_hdr h; uint8_t i, pad[3]; char s[PH_TEXTLEN]; };
 struct ph_pic { struct ph_hdr h; uint8_t idx, gen, pad[2]; uint32_t off, n; uint8_t data[PH_CHUNK]; };   // gen: 0 = the registered image, 1.. = phone_picture()'s
+#define PH_CAP_DIGAMMA_VIDEO 0x80   // optional bit in ph_ack.open for the admitted Digamma frame slot
+#define PH_CAP_DIGAMMA_PAD 0x40     // held_hi is populated on the admitted Digamma slot
+#define PH_CAP_DIGAMMA_SMOOTH 0x20  // the host services Digamma video between normal host ticks
+#define PH_CAP_DIGAMMA_DEADLINE 0x10 // the host wakes for incoming frames and has a higher video ceiling
 struct ph_ack { struct ph_hdr h; uint32_t app_id; uint8_t have_screen, live, focused, open; uint32_t pics; };   // pics: bit i = picture i arrived
 struct ph_event { struct ph_hdr h; uint8_t ev, pad[3]; };
+// Optional gameplay controls. Buttons use Digamma's Game Boy bit order.
+struct ph_pad { struct ph_hdr h; uint32_t sequence; uint8_t active, held, held_hi, pad; };

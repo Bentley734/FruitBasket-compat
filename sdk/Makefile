@@ -21,7 +21,7 @@ all: $(B)/phoned.elf
 # its version: FB_VERSION (proto.h; make DEV=1: FB_VERSION.<yymmddHHMM>, test builds that update each other) -
 # build/phoned.version, the repo's "phoned" package; a newer installed one takes over from an older running one
 FB_VER := $(shell sed -n 's/^\#define FB_VERSION *"\([^"]*\)".*/\1/p' $(RT)/proto.h)
-$(B)/phoned.elf: $(RT)/host.c $(RT)/edit.c $(RT)/proto.h $(RT)/fbutil.h $(RT)/sha256.h $(B)/files.h $(B)/caves.h $(B)/store.h
+$(B)/phoned.elf: $(RT)/host.c $(RT)/edit.c $(RT)/proto.h $(RT)/fbutil.h $(RT)/sha256.h $(RT)/copy_bounds.h $(B)/files.h $(B)/caves.h $(B)/store.h
 	$(eval PV := $(FB_VER)$(if $(DEV),.$(shell date +%y%m%d%H%M)))
 	$(CC) $(CFLAGS) -DPHONED_VERSION='"$(PV)"' -DFB_STAMP='"PHSTAMP:$(shell cat $^ | sha1sum | cut -c1-16):$(shell stat -c %Y $^ | sort -n | tail -1)"' -o $@ $(RT)/host.c -lkernel_sys
 	echo $(PV) > $(B)/phoned.version

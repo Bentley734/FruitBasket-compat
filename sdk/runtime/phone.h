@@ -32,10 +32,16 @@ void phone_text(int i, const char *utf8);  // set text i (0..5), up to 511 bytes
 int phone_open_url(const char *url);      // the PS5's web browser on url (the game keeps running behind it); 0: ok
 int phone_picture(int i, const void *bc7, uint32_t size);   // replace picture i (a layout.py slot: PIC_<NAME>) with these
                                            // pixels (BC7, its exact size); NULL = back to the built-in image. -1: bad size
+double phone_video_interval(void);        // Digamma's paced frame interval for the current host
+int phone_video_native(void);            // submit each newly emulated frame with a smooth-video host
+int phone_video_deadline(void);          // the host accepts deadline-driven Digamma video
 void phone_card_hotkey(int on);            // card app: 1 = Triangle on the home screen opens it (prompt: its name)
 void phone_card_show(int on);              // card app: 0 = its card is hidden from the home screen (default 1)
 int phone_live(void);                      // 1 while the host has the app and the game's phone is ready for it
 int phone_focused(void);                   // 1 while the app's grid entry has focus on the home screen
+int phone_pad_state(uint8_t *held, uint8_t *pressed);  // Digamma controls while playing. 1 if fresh; pressed is consumed.
+int phone_pad_state_extended(uint16_t *held, uint16_t *pressed);
+int phone_pad_extended(void);  // the registered host sends the additional Digamma buttons
 double phone_now(void);                    // seconds (wall clock, sub-second resolution)
 void phone_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));   // -> <dir>/<slug>.log
 const char *phone_dir(void);               // /data/fruitbasket/apps/<slug>: the app's files, log + triggers
