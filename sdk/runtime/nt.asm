@@ -1,60 +1,76 @@
 BITS 64
-DEFAULT ABS
+DEFAULT REL                  ; [CTL+...] RIP-relative (ctl.inc); plain game addresses stay absolute
+%define THIS_ORG NT_BODY
+%include "ctl.inc"
 ; Script-thread "model changed" hook. 0x71604f0 is the UI native that posts the changed-notice for a script
 ; model pointer (args[0]); some script calls it ~every frame. When the payload sets NFLAG, the cave also calls
 ; it for the pointers in NOTE[0..3] (consumed), through a fake native context.
 SITE  equ 0x71604f0
-NOTE  equ 0xE7C2F00          ; 4 x u64 pointers
-NFLAG equ 0xE7C2F20          ; u32 set by the payload
-NCNT  equ 0xE7C2F24          ; u32 notices sent
-GUARD equ 0xE7C2F28          ; u32
-OVPTR equ 0xE7C2F30          ; u64 field pointer (0 = off)
-OVVAL equ 0xE7C2F38          ; u32 value
-AREQ  equ 0xE7C2F80          ; u32: 1 = allocate+register (cave: 2 busy, 3 done, 4 failed)
-ATYPE equ 0xE7C2F88          ; u64 type pointer
-ANAME equ 0xE7C2F90          ; u32 model name hash
-NFN   equ 0xE7C2F94          ; u32 notice function (0 = 0x71604f0)
-AOBJ  equ 0xE7C2F98          ; u64 the new object (as allocated; it may move later)
-AHEAP equ 0xE7C2FA0          ; u64 [[fs:0]-0x198] (heap context: handle table at +0x15a0)
-AHIDX equ 0xE7C2FAC          ; u32 index of our own permanent handle-table reference
-AZERO equ 0xE7C2FA8          ; u32 bytes to zero from obj+8 (payload decides)
-HSLOT equ 0xE7C3070          ; {u32 handle, u32 owner} filled by 0x41b2e60 (payload zeroes it first)
-TXT   equ 0xE7C2140          ; 4 x 0x80 UTF-8 buffers, one per TDST entry (the file table ends at 0x140)
-TREQ  equ 0xE7C2500          ; u32: 1 = build a RawText from TXT[k] for every TDST[k] != 0 (cave: 2 busy, 0 done)
-TDST  equ 0xE7C2520          ; 4 x u32 target: object << 16 | field offset (0 = none)
-TDIAG equ 0xE7C2508          ; u64: last RawText built (diagnostic)
+NOTE  equ CTL+0xf00          ; 4 x u64 pointers
+NFLAG equ CTL+0xf20          ; u32 set by the payload
+NCNT  equ CTL+0xf24          ; u32 notices sent
+GUARD equ CTL+0xf28          ; u32
+OVPTR equ CTL+0xf30          ; u64 field pointer (0 = off)
+OVVAL equ CTL+0xf38          ; u32 value
+AREQ  equ CTL+0xf80          ; u32: 1 = allocate+register (cave: 2 busy, 3 done, 4 failed)
+ATYPE equ CTL+0xf88          ; u64 type pointer
+ANAME equ CTL+0xf90          ; u32 model name hash
+NFN   equ CTL+0xf94          ; u32 notice function (0 = 0x71604f0)
+AOBJ  equ CTL+0xf98          ; u64 the new object (as allocated; it may move later)
+AHEAP equ CTL+0xfa0          ; u64 [[fs:0]-0x198] (heap context: handle table at +0x15a0)
+AHIDX equ CTL+0xfac          ; u32 index of our own permanent handle-table reference
+AZERO equ CTL+0xfa8          ; u32 bytes to zero from obj+8 (payload decides)
+HSLOT equ CTL+0x1070          ; {u32 handle, u32 owner} filled by 0x41b2e60 (payload zeroes it first)
+TXT   equ CTL+0x140          ; 4 x 0x80 UTF-8 buffers, one per TDST entry (the file table ends at 0x140)
+TREQ  equ CTL+0x500          ; u32: 1 = build a RawText from TXT[k] for every TDST[k] != 0 (cave: 2 busy, 0 done)
+TDST  equ CTL+0x520          ; 4 x u32 target: object << 16 | field offset (0 = none)
+TDIAG equ CTL+0x508          ; u64: last RawText built (diagnostic)
 RAWTY equ 0xeab69a0          ; RawText script type (static)
-AFIN  equ 0xE7C3078          ; u64 finalizer chosen by 0x139ff70 (diagnostic; inside TCOPY's unused tail)
-TCOPY equ 0xE7C3000          ; AREQ 5: 0x80 bytes of the type object copied here (AREQ -> 6)
-AINIT equ 0xE7C2FB0          ; 2 x {u64 offset (0 = none), u64 value} written before registering
-WREQ  equ 0xE7C2FD0          ; u32: 1 = apply WLIST + notices (cave: 2 busy, 0 done)
-AENT  equ 0xE7C2FD8          ; u64 address of the object's handle-table entry (payload finds it)
-WLIST equ 0xE7C2FE0          ; 2 x {u64 offset (0 = none), u64 value}
-AIDX  equ 0xE7C2F2C          ; u32 next ring slot
-ARING equ 0xE7C2F40          ; 8 x u64: args[0] of recent calls (diagnostic)
-ASEL  equ 0xE7C3058          ; u32 object for AREQ 1/8: 0 = model 0 (HSLOT/AENT), 1 = model 1 (HSLOT2/AENT2), 2/3 grid item/box,
-                             ; 4/5/6 = models 2/3/4 (MSLOT/MENT, MENT4)
-WSEL  equ 0xE7C305C          ; u32 object for WREQ
-AENT2 equ 0xE7C3060          ; u64 model 1's handle-table entry
-HSLOT2 equ 0xE7C3068         ; {u32 handle, u32 owner} of model 1
-GREQ  equ 0xE7C2700          ; u32 1 = append our app-grid entry whenever the list is the game's 14 (payload arms it)
-GCNT  equ 0xE7C2704          ; u32 appends done
-GOBJ  equ 0xE7C2708          ; u64 UiHomeScreenApp object (learned by the walker; validated on every use)
-GOFF  equ 0xE7C2710          ; u64 offset of _homeScreenDynamicAppList from the object
-GHTY  equ 0xE7C2718          ; u64 UiHomeScreenApp type
-GLTY  equ 0xE7C2720          ; u64 list type
-GENT3 equ 0xE7C2728          ; u64 our item's handle-table entry
-GENT4 equ 0xE7C2730          ; u64 our box's handle-table entry
-GITY  equ 0xE7C2738          ; u64 item type
-GBTY  equ 0xE7C2740          ; u64 box (element) type
-GLAST equ 0xE7C2748          ; u32 app id the game's list ends with (Settings)
-GDIAG equ 0xE7C274C          ; u32 how far the last check got
-gappend equ 0x936a600        ; grid cave (g.asm)
-HSLOT3 equ 0xE7C2750         ; {u32 handle, u32 owner} of our item (ASEL 2); HSLOT4 at +8: our box (ASEL 3)
-MENT  equ 0xE7C23D0          ; 2 x u64 handle-table entries of models 2, 3 (the card's)
-MSLOT equ 0xE7C23E0          ; 3 x {u32 handle, u32 owner} of models 2, 3, 4 (ASEL 4, 5, 6)
-MENT4 equ 0xE7C23F8          ; u64 handle-table entry of model 4 (the page model)
-ORG 0x9369b00
+AFIN  equ CTL+0x1078          ; u64 finalizer chosen by 0x139ff70 (diagnostic; inside TCOPY's unused tail)
+TCOPY equ CTL+0x1000          ; AREQ 5: 0x80 bytes of the type object copied here (AREQ -> 6)
+AINIT equ CTL+0xfb0          ; 2 x {u64 offset (0 = none), u64 value} written before registering
+WREQ  equ CTL+0xfd0          ; u32: 1 = apply WLIST + notices (cave: 2 busy, 0 done)
+AENT  equ CTL+0xfd8          ; u64 address of the object's handle-table entry (payload finds it)
+WLIST equ CTL+0xfe0          ; 2 x {u64 offset (0 = none), u64 value}
+AIDX  equ CTL+0xf2c          ; u32 next ring slot
+ARING equ CTL+0xf40          ; 8 x u64: args[0] of recent calls (diagnostic)
+ASEL  equ CTL+0x1058          ; u32 object for AREQ 1/8: 0 = model 0 (HSLOT/AENT), 1 = model 1 (HSLOT2/AENT2), 2/3 grid item/box,
+                             ; 4/5/6 = models 2/3/4 (MSLOT/MENT, MENT4), 7/8 = models 5/6 (MSLOT5, MENT4 + 8 / + 0x10)
+WSEL  equ CTL+0x105c          ; u32 object for WREQ
+WN2   equ CTL+0x780          ; u32: 1 = WREQ also applies WLIST2 to WSEL2 (a second model in the same frame)
+WSEL2 equ CTL+0x784          ; u32 object for WLIST2
+WLIST2 equ CTL+0x788         ; 2 x {u64 offset (0 = none), u64 value}
+AENT2 equ CTL+0x1060          ; u64 model 1's handle-table entry
+HSLOT2 equ CTL+0x1068         ; {u32 handle, u32 owner} of model 1
+GREQ  equ CTL+0x700          ; u32 1 = append our app-grid entry whenever the list is the game's 14 (payload arms it)
+GCNT  equ CTL+0x704          ; u32 appends done
+GOBJ  equ CTL+0x708          ; u64 UiHomeScreenApp object (learned by the walker; validated on every use)
+GOFF  equ CTL+0x710          ; u64 offset of _homeScreenDynamicAppList from the object
+GHTY  equ CTL+0x718          ; u64 UiHomeScreenApp type
+GLTY  equ CTL+0x720          ; u64 list type
+GENT3 equ CTL+0x728          ; u64 our item's handle-table entry
+GENT4 equ CTL+0x730          ; u64 our box's handle-table entry
+GITY  equ CTL+0x738          ; u64 item type
+GBTY  equ CTL+0x740          ; u64 box (element) type
+GLAST equ CTL+0x748          ; u32 app id the game's list ends with (Settings)
+GDIAG equ CTL+0x74c          ; u32 how far the last check got
+gappend equ G_BODY        ; grid cave (g.asm)
+HSLOT3 equ CTL+0x750         ; {u32 handle, u32 owner} of our item (ASEL 2); HSLOT4 at +8: our box (ASEL 3)
+MENT  equ CTL+0x3d0          ; 2 x u64 handle-table entries of models 2, 3 (the card's)
+MSLOT equ CTL+0x3e0          ; 3 x {u32 handle, u32 owner} of models 2, 3, 4 (ASEL 4, 5, 6)
+MENT4 equ CTL+0x3f8          ; u64 handle-table entry of model 4 (the page model); models 5, 6 (PhoneExt, PhoneExt2) at +8, +0x10
+MSLOT5 equ CTL+0x410         ; 2 x {u32 handle, u32 owner} of models 5, 6 (ASEL 7, 8)
+; native call (an app's request, e.g. pedswap): the cave calls handler NCFN(ctx) on the script thread with NCARGC
+; 8-byte argument slots NCARGS; the result in NCRET. NCREQ: 1 = call (cave: 2 busy, 3 done). In the free gap after WENT.
+NCREQ  equ CTL+0xe40         ; u32
+NCARGC equ CTL+0xe44         ; u32
+NCFN   equ CTL+0xe48         ; u64 handler
+NCRET  equ CTL+0xe50         ; 3 x u64 (a vector: 3 slots)
+NCARGS equ CTL+0x650         ; 16 x u64 (in the free gap after LRING, to CTL+0x6d0); CTL+0xe68.. is unused
+NCCTX  equ CTL+0xea8         ; 0x30: {args, ret, u32 argc, u32 0, 3 x u64 0}
+NCDONE equ CTL+0xed8         ; u32 calls done
+%include "spring.inc"       ; entered from SB_NT, which counts the threads inside: done -> its tail
+ORG NT_BODY
     push rax
     push rcx
     mov rax, [rdi]
@@ -62,7 +78,10 @@ ORG 0x9369b00
     mov ecx, 1
     lock xadd dword [AIDX], ecx
     and ecx, 7
-    mov [ARING+rcx*8], rax
+    push rdx
+    lea rdx, [ARING]             ; (CTL is RIP-relative: no index register with it, ctl.inc)
+    mov [rdx+rcx*8], rax
+    pop rdx
     cmp rax, [OVPTR]             ; override: the payload's value goes into this field right before the
     jne .noov                    ; script's own per-frame notice for it
     mov ecx, [OVVAL]
@@ -74,6 +93,8 @@ ORG 0x9369b00
     jne .nog
     call gappend
 .nog:
+    cmp dword [NCREQ], 1
+    je .ncall
     cmp dword [AREQ], 1
     je .alloc
     cmp dword [AREQ], 5
@@ -87,10 +108,7 @@ ORG 0x9369b00
     cmp dword [NFLAG], 0
     jne .work
 .orig:
-    push rbp
-    mov rbp, rsp
-    push r15
-    jmp SITE+6
+    jmp SB_NT+SB_TAIL            ; (the springboard's tail runs the site's own instructions)
 .work:
     push rdi
     push rsi
@@ -193,16 +211,22 @@ ORG 0x9369b00
     mov [r12+rcx], rax
 .reg:
     mov eax, [ASEL]              ; slot: 0 HSLOT, 1 HSLOT2, 2/3 HSLOT3/HSLOT4
-    mov rbx, HSLOT
+    lea rbx, [HSLOT]
     test eax, eax
     jz .rsl
-    mov rbx, HSLOT2
+    lea rbx, [HSLOT2]
     cmp eax, 1
     je .rsl
-    lea rbx, [HSLOT3-16+rax*8]
+    lea rbx, [HSLOT3-16]
+    lea rbx, [rbx+rax*8]
     cmp eax, 4
     jb .rsl
-    lea rbx, [MSLOT-32+rax*8]
+    lea rbx, [MSLOT-32]
+    lea rbx, [rbx+rax*8]
+    cmp eax, 7
+    jb .rsl
+    lea rbx, [MSLOT5-56]
+    lea rbx, [rbx+rax*8]
 .rsl:
     mov rdi, rbx                 ; strong GC root, the game's way: 0x41b2e60(&slot{u32 handle, u32 owner}, obj)
     mov rsi, r12                 ; -> handle table 2 (heap+0x1620): scanned + forwarded by every GC, never cleared
@@ -229,7 +253,7 @@ ORG 0x9369b00
     lock cmpxchg dword [AREQ], ecx
     jnz .aout
     mov ecx, [ASEL]
-    cmp ecx, 4                   ; ASEL 4/5/6 -> models 2/3/4
+    cmp ecx, 4                   ; ASEL 4..8 -> models 2..6
     jb .pubc
     sub ecx, 2
 .pubc:
@@ -247,14 +271,16 @@ ORG 0x9369b00
     jnz .tout
     xor ebx, ebx
 .tnext:
-    mov edx, [TDST+rbx*4]
+    lea rdx, [TDST]
+    mov edx, [rdx+rbx*4]
     test edx, edx
     jz .tskip
     push rbx
     push rbx                     ; (2 pushes: rsp keeps its alignment for rawset)
     mov eax, ebx
     shl eax, 7
-    lea rsi, [TXT+rax]
+    lea rsi, [TXT]
+    add rsi, rax
     call rawset
     pop rbx
     pop rbx
@@ -267,6 +293,29 @@ ORG 0x9369b00
     call restore
     jmp .orig
 
+.ncall:
+    call save
+    mov eax, 1
+    mov ecx, 2
+    lock cmpxchg dword [NCREQ], ecx
+    jnz .aout
+    lea rax, [NCARGS]            ; (addresses above 2 GB: not as a 32-bit immediate)
+    mov [NCCTX], rax
+    lea rax, [NCRET]
+    mov [NCCTX+8], rax
+    mov eax, [NCARGC]
+    mov [NCCTX+0x10], eax
+    xor eax, eax
+    mov [NCCTX+0x14], eax
+    mov [NCCTX+0x18], rax
+    mov [NCCTX+0x20], rax
+    mov [NCCTX+0x28], rax
+    lea rdi, [NCCTX]
+    mov rax, [NCFN]
+    call rax
+    lock inc dword [NCDONE]
+    mov dword [NCREQ], 3
+    jmp .aout
 .afail:
     mov dword [AREQ], 4
 .aout:
@@ -297,6 +346,26 @@ ORG 0x9369b00
     lea rax, [r12+rcx]
     call notice
 .wpub:                            ; (root registered once; the per-field notices refresh the bindings)
+    cmp dword [WN2], 0           ; a second model in the same frame (a scroll and a sprite stay in step)
+    je .wdone
+    mov ecx, [WSEL2]
+    call cur
+    jne .wdone
+    mov rcx, [WLIST2]
+    test rcx, rcx
+    jz .w4
+    mov rax, [WLIST2+8]
+    mov [r12+rcx], rax
+    lea rax, [r12+rcx]
+    call notice
+.w4:
+    mov rcx, [WLIST2+16]
+    test rcx, rcx
+    jz .wdone
+    mov rax, [WLIST2+24]
+    mov [r12+rcx], rax
+    lea rax, [r12+rcx]
+    call notice
 .wdone:
     mov dword [WREQ], 0
 .wout:
@@ -442,18 +511,23 @@ rawset:                          ; rsi = utf8, edx = field offset from the objec
 .rs_x:
     ret
 
-cur:                             ; ecx = model 0..4 -> r12 = its current address; ZF = 1 when it is a live
+cur:                             ; ecx = model 0..6 -> r12 = its current address; ZF = 1 when it is a live
     mov rax, [AENT]              ; script-heap object of our type (the GC keeps the handle entry up to date)
     test ecx, ecx
     jz .c1
     mov rax, [AENT2]
     cmp ecx, 1
     je .c1
-    mov rax, [MENT4]
     cmp ecx, 4
-    je .c1
+    jb .c23
+    cmp ecx, 6
     ja .cbad
-    mov rax, [MENT-16+rcx*8]
+    lea rax, [MENT4-32]          ; models 4..6
+    mov rax, [rax+rcx*8]
+    jmp .c1
+.c23:
+    lea rax, [MENT-16]
+    mov rax, [rax+rcx*8]
 .c1:
     test rax, rax
     jz .cbad

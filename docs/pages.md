@@ -27,7 +27,8 @@ shown while the page value (`ui.PAGE()`) is its index. Changing page is a value 
 `parents={4: ui.UP}` makes Circle on a details page return to the list it was opened from (Apps or Installed).
 
 The host owns the page value. Your `app.c` gets `PHONE_EV_PAGE(n)` when page n comes on screen; render that page's
-values then.
+values then. `phone_page(n)` asks the host for page n (FruitBasket 0.2.0; only while the app is on screen). Circle then
+goes to `parents[n]` as usual.
 
 ## The binding limit: 32 per value
 
@@ -35,7 +36,9 @@ The game collects the bindings of a changed value into a 32-entry list on the st
 than 32 bindings to one value in a screen overwrites the stack and crashes the game about 5 seconds after that
 value changes (in a random place). The build counts them and stops (`MAX_BINDINGS`); multi-page builds warn.
 
-The page value is the one that fills up. Ways to stay under:
+The page value is the one that fills up. The host writes a copy of it, `ui.PAGE2()` (`PhoneExt`), in the same frame;
+the build moves the page bindings past 32 to the copy (FruitBasket 0.2.0: the build adds that requirement), so a
+screen has 64. Ways to stay under:
 
 - Share elements between pages (same build, same element: one copy, one binding).
 - A run of pages from the first or to the last needs one compare; a run in the middle needs two.

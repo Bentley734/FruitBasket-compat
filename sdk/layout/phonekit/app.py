@@ -1,7 +1,7 @@
 """App: one custom phone app = its screen (an edited copy of the game's unused dev-app screen, app_sandbox_main) +
 the C header its payload is built with. The framework (framework.py, built into the host phoned) provides the launcher
 state, the home-grid entry, the name label and the icon; the host swaps the app's screen in while its entry has focus."""
-import copy, json, os, struct, sys
+import copy, json, os, struct, sys, zlib
 from .rbftree import parse, serialize, S, AI, AB
 from . import ui
 from .ui import CHILDREN
@@ -14,6 +14,8 @@ FB_VERSION = re.search(r'#define FB_VERSION\s+"([^"]+)"', open(os.path.join(os.p
 
 BACK_ENABLED = True   # Circle: per-page behaviors (page 0: exit; others: their parent)
 MAX_BINDINGS = 32
+MAX_EVENTS = 0x60    # proto.h PH_MAXEV_ALL (past 32: FruitBasket 0.2)
+EXT_VERSION = '0.2.0'   # the host with PH_CAP_EXT
 TAKE_FLAG_ON_COLUMNS = True
 FOCUS_NONE = 63      # setFocus's index on the host's FPAGE_NONE (past the children: no focus to take)
 def _binding_limit(t, what='the screen', warn=False):
@@ -30,6 +32,12 @@ def _binding_limit(t, what='the screen', warn=False):
         if not warn: sys.exit(m)
         print('WARNING ' + m)
     return c
+def _spread_page(t):
+    """The page value is what fills up (a Visible per page, tab highlights, Back behaviors...): its bindings past 32 move
+    to ui.PAGE2(), the host's copy of the page (FruitBasket 0.2), written in the same frame."""
+    ps = [x for it in find(t, lambda n: n[1] == 'BindingSetup') for x in it[3] if x[0] == 'S' and x[1] == 'Path' and text(x) == ui.PAGE()]
+    for x in ps[MAX_BINDINGS:]: set_text(x, ui.PAGE2())
+    if len(ps) > MAX_BINDINGS: ui.EXT.add('%d page bindings' % len(ps))
 def _unique_focusables(t, page):
     """Focusable elements of a page need distinct names: the game resolves focus targets, focus restore and the
     highlight's focus binding by name (same-named rows: Down stuck on the first one, highlights wrong)."""
@@ -94,18 +102,20 @@ def text_w(t, size):
     em = 0.0
     for ch in t: em += 0.3 if ch in ' .,:;!|il\'' else 0.68 if (ch.isupper() or ch.isdigit() or ch in '@_mwMW') else 0.56
     return em * size * 1.08
-ICON_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../../icons')
+ICON_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../../icons')   # (your own artwork: git-ignored)
+LOGO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'logos')             # (the SDK's: logos/README.md)
 def logo_kind(label):
     """The logo for a link's label ('X', 'Instagram', 'YouTube', 'Ko-fi', 'GitHub'), or None (picture.SHARED)."""
     k = re.sub(r'[^a-z]', '', label.lower()); return k if k in picture.SHARED else None
 def credit_logo(kind):
-    """A credits logo as a white mask: icons/<kind>.png if you have one (git-ignored: brand artwork stays out of the
-    repo; e.g. Simple Icons, CC0), else a drawn stand-in (x, github) or None."""
+    """A credits logo as a white mask: icons/<kind>.png if you have one, else the SDK's (logos/), else a drawn stand-in
+    (x, github) or None."""
     from PIL import Image, ImageDraw
-    f = os.path.join(ICON_DIR, kind + '.png')
+    f = next((f for f in (os.path.join(d, kind + '.png') for d in (ICON_DIR, LOGO_DIR)) if os.path.exists(f)), os.path.join(LOGO_DIR, kind + '.png'))
     if os.path.exists(f):
         im = Image.open(f).convert('RGBA'); a = im.getchannel('A'); w = Image.new('RGBA', im.size, (255, 255, 255, 0)); w.putalpha(a); return w
-    if kind not in ('x', 'github'): return None
+    if kind not in ('x', 'github'):     # (said, so a build without them isn't shipped by mistake)
+        import sys; print('phonekit: no %s - the %s logo is left out' % (os.path.relpath(f), kind), file=sys.stderr); return None
     S = 512; im = Image.new('RGBA', (S, S), (0, 0, 0, 0)); d = ImageDraw.Draw(im); W = (255, 255, 255, 255)
     if kind == 'x':          # two crossed strokes, one heavy, one light
         d.polygon([(70, 60), (190, 60), (442, 452), (322, 452)], fill=W)
@@ -115,6 +125,10 @@ def credit_logo(kind):
         d.ellipse((140, 170, 372, 380), fill=C); d.polygon([(146, 250), (150, 120), (230, 180)], fill=C); d.polygon([(366, 250), (362, 120), (282, 180)], fill=C)
         d.rectangle((214, 370, 298, 470), fill=C)
     return im
+
+def needs_text(reqs):
+    """The Needs screen's list (client.c needs_text builds the same from APP_REQS)."""
+    return '~n~~n~'.join('%s~n~~COLOR_GRAY_MID~%s~s~' % (a, b) for a, b in reqs)
 
 class App:
     def __init__(self, name, slug, glyph, card=False, card_art=None, card_controls=False, header_color='COLOR_THEME_ACCENT_PRIMARY',
@@ -164,6 +178,7 @@ class App:
         self.version, self.requires = version, [tuple(r) for r in requires]
         self.description, self.changes = description, changes
         assert len(self.requires) <= 8 and all(len(r) == 2 for r in self.requires), requires
+        self.root_tag = ''   # build(): '_<hash of the default layout>' - each build's screens get their own root name
         self._screen = None; self._variant = None; self.current_page = 0; self.pictures = []; self.icon_texture = None; self.pic_slots = {}
         self.icon_src = icon if icon and os.path.exists(icon) else None
         if icon and os.path.exists(icon):   # our apps' icons have a texture each (picture.ICONS)
@@ -177,8 +192,9 @@ class App:
         The build makes every page twice; app.c picks one with phone_variant(0 / 1). Both must have the same events."""
         self._variant = fn; return fn
     def page(self, n):
-        """Decorator: fn() returns page n's content (1..ui.NPAGES-1; ui.ABOUT replaces the SDK's About page)."""
-        assert 0 < n < ui.NPAGES
+        """Decorator: fn() returns page n's content (1..ui.VPAGES-1, 1..ui.NPAGES-1 without single; ui.ABOUT replaces the
+        SDK's About page). Single-screen apps: more than 8 pages need FruitBasket 0.2 (a requirement is added)."""
+        assert 0 < n < (ui.VPAGES if self.single else ui.NPAGES), 'page %d' % n
         def deco(fn): self._pages[n] = fn; return fn
         return deco
 
@@ -239,7 +255,7 @@ class App:
     def picture(self, src, size=128, corner=0.0, fit=False, tex=None, slot=None):
         """An image (file path or PIL image) the app's screens can show: returns the name of the game texture it is
         painted into at runtime (use it as image()'s texture). size: the texture size to borrow (128 or 256 pixels
-        square; picture.POOL); fit=True keeps a non-square image whole (centred on transparency). One app's pictures borrow distinct textures; two apps can't use the same one at once.
+        square; picture.POOL); fit=True keeps a non-square image whole (centred on transparency). One app's pictures borrow distinct textures; two apps may pick the same one (the host paints it with the image of the app on screen).
         slot: a name for a picture app.c replaces at runtime (phone_picture(PIC_<SLOT>, ...)): src is what it shows
         until then; each slot has its own texture, the same one on every page."""
         if slot:
@@ -263,7 +279,7 @@ class App:
     def app_screen(self, page=0, content_fn=None):
         self.current_page = page
         top, t = base_screen(); scr = t[0]
-        set_text(kid(scr, 'Name'), 'SCRN_App_%s' % ''.join(w.capitalize() for w in self.slug.split('_')))
+        set_text(kid(scr, 'Name'), 'SCRN_App_%s%s' % (''.join(w.capitalize() for w in self.slug.split('_')), self.root_tag))
         hdr = named(t, 'TXT_Header'); raw_text(hdr, self.title); set_text(kid(hdr, 'Color'), self.header_text_color)
         if self.header_style: set_text(kid(hdr, 'Style'), self.header_style)
         for c in hdr[3]:
@@ -334,9 +350,10 @@ class App:
     def needs_page(self):
         """The screen shown while a requirement is missing (App(requires=...), phone_require())."""
         W = 640; rows = [ui.label('TXT_NeedsTitle', 'Needs', 'WIDGET_HEADER_TEXT', ui.LP(ha='HALIGN_CENTER', m=(0, 60, 0, 0)), color=self.header_color, size=64)]
-        for i, (what, where) in enumerate(self.requires):
-            rows.append(ui.label('TXT_NeedsWhat%d' % i, what, 'WIDGET_HEADER_TEXT', ui.LP(ha='HALIGN_CENTER', m=(0, 40, 0, 0)), color='COLOR_PURE_WHITE', size=44))
-            rows.append(ui.label('TXT_NeedsWhere%d' % i, where, 'WIDGET_SUBHEADER_TEXT', ui.LP(ha='HALIGN_CENTER'), color='COLOR_TEXT_LIGHT_EMPHASIS_MEDIUM', size=34))
+        # one rich text: the requirements, each its name and (gray) where to get it; client.c puts the missing ones
+        # alone in TEXT(0) (needs_text), this default lists them all
+        rows.append(ui.label('TXT_NeedsList', needs_text(self.requires), 'WIDGET_HEADER_TEXT', ui.LP(W - 80, ha='HALIGN_CENTER', m=(0, 40, 0, 0)),
+                             color='COLOR_PURE_WHITE', size=40, binding=ui.bind_text(ui.TEXT(0)), wrap=True, rich=True, halign='CENTER'))
         rows.append(ui.label('TXT_NeedsNote', 'Install it, then open this app again.', 'WIDGET_SUBHEADER_TEXT', ui.LP(ha='HALIGN_CENTER', m=(0, 48, 0, 0)), color='COLOR_TEXT_LIGHT_EMPHASIS_LOW', size=30))
         return ui.stack('STACK_Needs', rows, ui.LP(), padding=12)
     def _needs_screen(self):
@@ -483,7 +500,7 @@ class App:
         return top, t
     def _pages_bytes(self, pl, out, suffix):
         if self.single:
-            top, t = self._single_screen(pl); _unique_focusables(t, 0); _binding_limit(t)
+            top, t = self._single_screen(pl); _unique_focusables(t, 0); _spread_page(t); _binding_limit(t)
             g = game_nodes(t); assert not g, 'the screen has %d node(s) from game files, e.g. %r' % (len(g), g[0][0][:2])
             b = serialize(top, t); assert parse(b) == (top, t)
             if os.environ.get('GTA6_UI_DIR'): assert not _audit().check(b, 'screen', report=True), 'runs of game bytes'
@@ -511,8 +528,14 @@ class App:
         assert self._screen, 'no @app.screen'
         os.makedirs(os.path.join(out, 'rbf'), exist_ok=True)
         del ui.EVENTS[:]; del ui.LINKS[:]
-        pl = self.page_list(); assert len(pl) <= ui.NPAGES, 'at most %d pages' % ui.NPAGES
+        pl = self.page_list(); mp = ui.VPAGES if self.single else ui.NPAGES; assert len(pl) <= mp, 'at most %d pages' % mp
+        if len(pl) > ui.NPAGES: ui.EXT.add('%d pages' % len(pl))
         ui.PAGE_MAP.clear(); ui.PAGE_MAP.update({n: i for i, (n, _) in enumerate(pl)})
+        # the game keeps what it resolved for a screen (by its file and root element name) for the whole session: another
+        # build under the same root name made it exit (0x8b, a fault in a binding's value copy). Each build's root
+        # name ends in a hash of its default layout (its variants: the same name; its Needs screen: another)
+        self.root_tag = ''; b0 = b''.join(self._pages_bytes(pl, out, ''))
+        self.root_tag = '_%08x' % (zlib.crc32(b0) & 0xffffffff); del ui.EVENTS[:]; del ui.LINKS[:]
         bs = self._pages_bytes(pl, out, '')
         bv = []
         if self._variant:      # the variant: the same pages again, built with fn(True)
@@ -523,13 +546,22 @@ class App:
             assert ui.EVENTS == ev, 'the variant must have the same events (in the same order)'
             assert self.pictures == pics, 'the variant must use the same pictures'
         b = b''.join(bs); vb = b''.join(bv) or b'\0'
+        assert len(ui.EVENTS) <= MAX_EVENTS, 'at most %d events per app' % MAX_EVENTS
+        if len(ui.EVENTS) > 32: ui.EXT.add('%d events' % len(ui.EVENTS))
+        self.req_host = -1
+        if ui.EXT:   # what an older FruitBasket can't show: the app shows its Needs screen there (client.c: the host's caps)
+            print('needs FruitBasket %s: %s' % (EXT_VERSION, ', '.join(sorted(ui.EXT))))
+            self.req_host = len(self.requires); self.requires.append(('FruitBasket %s' % EXT_VERSION, 'github.com/hadobedo/FruitBasket'))
+            assert len(self.requires) <= 8
         open(os.path.join(out, 'screen.h'), 'w').write('// generated by phonekit (layout.py)\n#include <stdint.h>\n'
             'static const uint8_t APP_SCREEN[%d] = {%s};\n#define APP_NPAGES %d\n'
             'static const uint32_t APP_PAGE_SIZE[APP_NPAGES] = {%s};\n' % (len(b), ','.join(str(x) for x in b), len(bs), ','.join(str(len(x)) for x in bs)))
         open(os.path.join(out, 'screen.h'), 'a').write('#define APP_HAS_VARIANT %d\n__attribute__((unused)) static const uint8_t APP_SCREEN_V1[%d] = {%s};\n'
             '__attribute__((unused)) static const uint32_t APP_PAGE_SIZE_V1[APP_NPAGES] = {%s};\n'
             % (bool(bv), len(vb), ','.join(str(x) for x in vb), ','.join(str(len(x)) for x in bv) if bv else ','.join('0' for _ in bs)))
-        nb = self._needs_screen() if self.requires else b'\0'
+        tag = self.root_tag; self.root_tag = tag + 'n'
+        try: nb = self._needs_screen() if self.requires else b'\0'
+        finally: self.root_tag = tag
         open(os.path.join(out, 'screen.h'), 'a').write('#define APP_NREQ %d\n__attribute__((unused)) static const uint8_t APP_NEEDS_SCREEN[%d] = {%s};\n'
             % (len(self.requires), len(nb), ','.join(str(x) for x in nb)))
         if self.requires: open(os.path.join(out, 'rbf', 'screen_needs.rbf'), 'wb').write(nb); print('%-18s %6d bytes' % ('needs screen', len(nb)))
@@ -540,7 +572,7 @@ class App:
         self._app_h(os.path.join(out, 'app_gen.h')); self._pictures_h(os.path.join(out, 'pictures.h'))
         print('%-18s %6d bytes (%d pages: %s)' % ('app screen', len(b), len(bs), ' '.join(str(len(x)) for x in bs)))
         print('events:', ', '.join('%s %08x' % (e, joaat(e.lower())) for e in ui.EVENTS) or '-')
-        assert len(ui.EVENTS) <= 32, 'at most 32 events per app'
+        if self.req_host >= 0: self.requires.pop()   # (built again: added again)
     def _app_h(self, path):
         q = lambda s: '"%s"' % s.replace('\\', '\\\\').replace('"', '\\"')
         ev = ui.EVENTS
@@ -552,6 +584,11 @@ class App:
              '__attribute__((unused)) static const char *const APP_EVENTS[APP_NEVENTS + 1] = {%s};' % ', '.join([q(e) for e in ev] + ['0'])]
         L.append('#define APP_NLINKS %d' % len(ui.LINKS))
         L.append('#define APP_SINGLE %d' % bool(self.single))
+        L.append('__attribute__((unused)) static const char *const APP_REQS[%d][2] = {%s};   // (the Needs screen: name, where)' % (max(len(self.requires), 1),
+                 ', '.join('{%s, %s}' % (q(a), q(b)) for a, b in self.requires) or '{0}'))
+        L.append('#define APP_HAS_REQS 1')
+        L.append('#define APP_REQ_HOST %d   // requirement index of FruitBasket %s (PH_CAP_EXT), -1: any host' % (self.req_host, EXT_VERSION))
+        L.append('#define APP_TAGGED 1   // its screens\' root names carry the build (host: a new build shows at once)')
         L.append('#define APP_TABS %d' % (0 if not self.tab_hotkey else 3 if self.tab_hotkey is True else self.tab_hotkey))
         L.append('__attribute__((unused)) static const struct { int ev; const char *url; } APP_LINKS[%d] = {%s};' % (max(len(ui.LINKS), 1),
                  ', '.join('{EV_LINK%d, %s}' % (i, q(u)) for i, u in enumerate(ui.LINKS)) or '{-1, 0}'))

@@ -1,9 +1,12 @@
 BITS 64
-DEFAULT ABS
+DEFAULT REL                  ; [CTL+...] RIP-relative (ctl.inc); plain game addresses stay absolute
+%define THIS_ORG EV_BODY
+%include "ctl.inc"
 SITE equ 0x33ae110           ; post UI script event (mgr, esi channel, rdx -> {u32 kind, u32 id, u32 param, u32, u32})
-EIDX equ 0xE7C2800
-EENT equ 0xE7C2840           ; 64 x 16 bytes {channel, kind, param, id}
-ORG 0x936b040
+EIDX equ CTL+0x800
+EENT equ CTL+0x840           ; 64 x 16 bytes {channel, kind, param, id}
+%include "spring.inc"       ; entered from SB_EV: done -> its tail
+ORG EV_BODY
     push rax
     push rcx
     push r8
@@ -23,7 +26,4 @@ ORG 0x936b040
     pop r8
     pop rcx
     pop rax
-    push rbp
-    mov rbp, rsp
-    push r15
-    jmp SITE+6
+    jmp SB_EV+SB_TAIL

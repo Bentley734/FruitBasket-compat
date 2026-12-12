@@ -1,5 +1,6 @@
 [
- {"slug": "ps5_mvfg", "name": "ps5-mvfg (fork) payload", "github": "hadobedo/ps5-mvfg", "asset": "ps5-fg-auto.elf",
-  "description": "Frame generation for GTA VI (MVFG). Starts with FruitBasket, before the game", "start": "boot", "stop": "kill",
-  "running": "name auto-ps5-mvfg.elf; lock /data/ps5-fg/state/auto.pid"}
+ {"slug": "ps5_mvfg", "name": "ps5-mvfg (fork) payload", "github": "hadobedo/ps5-mvfg", "asset": "ps5-fg-auto.elf", "description": "Frame generation for GTA VI (MVFG). Starts with FruitBasket, before the game", "start": "boot", "stop": "kill", "running": "name auto-ps5-mvfg.elf; lock /data/ps5-fg/state/auto.pid", "update": "takeover"},
+ {"slug": "fruityfish", "github": "hadobedo/FruityMusic", "install": "install-fruitymusic.elf"},
+ {"slug": "fruityfish_radio", "github": "hadobedo/FruityMusic", "install": "install-fruitymusic.elf"},
+ {"slug": "pedswap", "github": "hadobedo/PedSwitcher", "install": "install-pedswap.elf"}
 ]

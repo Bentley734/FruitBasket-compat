@@ -115,7 +115,7 @@ META_PT = pt(13)                 # the line under a details page's name (app.c M
 
 app = App(name='FruitBasket', slug='fruitbasket', glyph='APP_ICON_CRYPTO_SMALL', icon=ICON, title=' ', header_style='WIDGET_HEADER_TEXT', header_color=INK,
           header_bg=CELL, background=lambda n: BG if n == 0 else CELL, header_items=nav_items, footer_items=tab_bar, footer_height=TAB_H,
-          version='0.1', description='Get apps for the GTA VI phone', credits=CREDITS, credits_color=GRAY, tab_hotkey=len(TABS),
+          version='0.2.3', description='Get apps for the GTA VI phone', credits=CREDITS, credits_color=GRAY, tab_hotkey=len(TABS),
           parents=PARENT, no_credits=(0,))   # Home has them under its welcome line
 
 LIGHT_ON = False

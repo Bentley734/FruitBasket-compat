@@ -174,31 +174,31 @@ def _palette(name, w, h, path, tint, flags=()):
         ims.append(im)
     return ims
 
-CTL_B, CTL_GAP = 80, 14        # the card's transport buttons: size, gap
+CTL_B, CTL_GAP = 64, 10        # the card's transport buttons: size, gap
 CTL_W = 3 * CTL_B + 2 * CTL_GAP
 def _card_controls():
-    """|<  play/pause  >| at the right of the card's title and subtitle (a row in the card's container, after the card:
+    """|<  play/pause  >| at the right of the card's subtitle line (a row in the card's container, after the card:
     Down from the card reaches it). Shown for an app with card controls; play/pause follows CARD_PLAYING."""
     W = 'COLOR_PURE_WHITE'
     def btn(i, kids_):
         return panel('BTN_CCtl%d' % i, [rect('RECT_CCtlHi', color=ACCENT, radius=CTL_B // 2, lp=FILL(), binding=ui.focus_binding())] + kids_,
                      LP(CTL_B, CTL_B, va='VALIGN_CENTER'), [ui.focusable(), ui.selectable(CARD_EVENTS[i])])
     def skip(back):
-        tri = image('IMG_CSkipTri', 'audio_play', CENTER(40, 40), color=W, flip=back)
-        bar = rect('RECT_CSkipBar', color=W, radius=3, lp=CENTER(6, 32))
+        tri = image('IMG_CSkipTri', 'audio_play', CENTER(32, 32), color=W, flip=back)
+        bar = rect('RECT_CSkipBar', color=W, radius=3, lp=CENTER(5, 26))
         return stack('STACK_CSkip', [bar, tri] if back else [tri, bar], CENTER(), horizontal=True, padding=0)
-    bars = stack('STACK_CPause', [rect('RECT_CPauseBar%d' % k, color=W, radius=3, lp=CENTER(10, 34)) for k in range(2)], CENTER(), horizontal=True, padding=10,
+    bars = stack('STACK_CPause', [rect('RECT_CPauseBar%d' % k, color=W, radius=3, lp=CENTER(8, 28)) for k in range(2)], CENTER(), horizontal=True, padding=8,
                  binding=bind_if('Visible', CINT(3), CARD_CONTROLS | CARD_PLAYING, op='GREATER_EQUAL'))
-    play = image('IMG_CPlay', 'audio_play', CENTER(46, 46, m=(6, 0, 0, 0)), color=W,
+    play = image('IMG_CPlay', 'audio_play', CENTER(38, 38, m=(5, 0, 0, 0)), color=W,
                  binding=bind_if('Visible', CINT(3), (CARD_CONTROLS | CARD_PLAYING) - 1, op='LESS_EQUAL'))
     # No set_focus(1) (play/pause first): its constant binding reads a PhoneApp int, and on the first phone open after a
     # send that model registers after the screen has placed its focus, so the binding's first value made setFocus take
     # the screen's focus (Cross on a grid icon then pressed play/pause). Entering the row lands on the button used last.
     row = stack('STACK_CCtl', [btn(0, [skip(True)]), btn(1, [bars, play]), btn(2, [skip(False)])], LP(CTL_W, CTL_B), horizontal=True, padding=CTL_GAP,
                 behaviors=[ui.row_nav(restore=True)])
-    # right: the hint widget's margin 16 + its content's 32 + the card row's 16; bottom: centred on the title and
-    # subtitle lines (~86 px over content 6 + row 10 + bar 6 + padding 2)
-    return panel('PAN_CCtl', [row], LP(CTL_W, CTL_B, ha='HALIGN_RIGHT', va='VALIGN_BOTTOM', m=(0, 0, 64, 27)),
+    # right: the hint widget's margin 16 + its content's 32 + the card row's 16; bottom: on the subtitle line
+    # (_card_content's PAN_CSubRow, CTL_B tall: over content 6 + row 10 + bar 4 + its margin 2 + padding 2)
+    return panel('PAN_CCtl', [row], LP(CTL_W, CTL_B, ha='HALIGN_RIGHT', va='VALIGN_BOTTOM', m=(0, 0, 64, 24)),
                  binding=bind_if('Visible', CINT(3), CARD_CONTROLS, op='GREATER_EQUAL'))
 
 def _card_content():           # art | glyph + NAME / title / subtitle / progress
@@ -208,12 +208,13 @@ def _card_content():           # art | glyph + NAME / title / subtitle / progres
     # (no small glyph by the name: a second palette on CINT(2) took it to 35 bindings, over the game's 32, a crash when
     # the card's app or Triangle state changed)
     head = label('TXT_CApp', ' ', 'WIDGET_SUBHEADER_TEXT', LP(TW, ha='HALIGN_LEFT'), color=ACCENT, size=26, binding=bind_text(CTEXT(2)))
-    title = label('TXT_CTitle', ' ', 'WIDGET_HEADER_TEXT', LP(TW - CTL_W - 16, ha='HALIGN_LEFT'),   # room for the controls color='COLOR_PURE_WHITE', size=36,
+    title = label('TXT_CTitle', ' ', 'WIDGET_HEADER_TEXT', LP(TW, ha='HALIGN_LEFT'),   # the whole width: the controls are on the line below color='COLOR_PURE_WHITE', size=36,
                   binding=bind_text(CTEXT(0)), behaviors=[marquee()], halign='LEFT')
-    sub = label('TXT_CSub', ' ', 'WIDGET_SUBHEADER_TEXT', LP(TW - CTL_W - 16, ha='HALIGN_LEFT'),   # room for the controls color='COLOR_TEXT_LIGHT_EMPHASIS_MEDIUM', size=30,
+    sub = label('TXT_CSub', ' ', 'WIDGET_SUBHEADER_TEXT', LP(TW - CTL_W - 12, ha='HALIGN_LEFT', va='VALIGN_CENTER'),   # room for the controls color='COLOR_TEXT_LIGHT_EMPHASIS_MEDIUM', size=30,
                 binding=bind_text(CTEXT(1)), behaviors=[marquee()], halign='LEFT')
-    bar = meter('METER_CProgress', TW, 6, track='COLOR_PURE_WHITE', track_alpha=0x30, binding=bind_meter(CINT(0), CINT(1)),
-                lp=LP(TW, 6, ha='HALIGN_LEFT', va='VALIGN_CENTER'))
+    sub = panel('PAN_CSubRow', [sub], LP(TW, CTL_B, ha='HALIGN_LEFT'))   # the subtitle line, as tall as the controls beside it (_card_controls)
+    bar = meter('METER_CProgress', TW, 4, track='COLOR_PURE_WHITE', track_alpha=0x30, binding=bind_meter(CINT(0), CINT(1)),
+                lp=LP(TW, 4, ha='HALIGN_LEFT', va='VALIGN_CENTER', m=(0, 2, 0, 0)))
     info = stack('STACK_CInfo', [head, title, sub, bar], LP(TW, ha='HALIGN_LEFT', va='VALIGN_CENTER'), padding=2)
     return stack('STACK_CRow', [art, info], LP(va='VALIGN_CENTER', m=(16, 10, 16, 10)), horizontal=True, padding=24)
 
@@ -304,7 +305,8 @@ def build(out):
     L.append('#define SB_NEEDLE %s   // app_sandbox_main: the app screens replace it' % _cstr(SB_NEEDLE))
     L.append('static const char *const PAGE_NEEDLE[%d] = {%s};   // page i: its spare game screen (PAGE_SCENES)'
              % (ui.NPAGES, ','.join('0' if n is None else _cstr(n) for n in PAGE_NEEDLES)))
-    L.append('#define NPAGES %d\nstatic const uint32_t PAGE_HASH[NPAGES] = {%s};   // ui.goto(n) events' % (ui.NPAGES, ','.join('0x%08xu' % joaat(('PAGE_%d' % n).lower()) for n in range(ui.NPAGES))))
+    L.append('#define NPAGES %d   // screens of a multi-screen app\n#define NVPAGES %d   // pages of a single-screen app' % (ui.NPAGES, ui.VPAGES))
+    L.append('static const uint32_t PAGE_HASH[NVPAGES] = {%s};   // ui.goto(n) events' % ','.join('0x%08xu' % joaat(('PAGE_%d' % n).lower()) for n in range(ui.VPAGES)))
     L.append('#define PAGE_UP_HASH 0x%08xu   // ui.UP: single-screen apps: back to the last tab' % joaat(ui.UP.lower()))
     L.append('#define NGLYPHS %d' % len(GLYPHS))
     L.append('#define CARD_FOCUS_HASH 0x%08xu' % joaat(CARD_FOCUS.lower()))

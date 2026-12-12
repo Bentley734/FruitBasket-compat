@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -21,7 +22,9 @@ def main():
     host_build = root / "sdk/build"
     store = root / "apps/fruitbasket"
     store_build = store / "build"
-    version = "0.1-compat10"
+    base_version = re.search(r'^#define FB_VERSION\s+"([^"]+)"', (runtime / "proto.h").read_text(), re.M)[1]
+    revision = re.search(r"^FB_COMPAT_REV\s*:=\s*(\d+)", (root / "sdk/Makefile").read_text(), re.M)[1]
+    version = f"{base_version}-compat{revision}"
     compiler = sorted(llvm.glob("clang-[0-9]*.exe"))[-1]
     environment = dict(os.environ, PYTHONUTF8="1")
     environment["PATH"] = os.pathsep.join((str(nasm.parent), environment["PATH"]))
@@ -60,9 +63,10 @@ def main():
     for source in inputs:
         content_hash.update(source.read_bytes())
     stamp = f"PHSTAMP:{content_hash.hexdigest()[:16]}:{int(max(source.stat().st_mtime for source in inputs))}"
-    output = host_build / "FruitBasket-compat10.elf"
-    build(output, [runtime / "host.c"], host_build, ["-lkernel_sys", "-lSceNet"],
-          [f'-DPHONED_VERSION="{version}"', f'-DFB_STAMP="{stamp}"', "-DFB_COMPAT_PHONE_ICONS=1"])
+    output = host_build / f"FruitBasket-compat{revision}.elf"
+    build(output, [runtime / "host.c"], host_build, ["-lkernel_sys"],
+          [f'-DPHONED_VERSION="{version}"', f'-DFB_STAMP="{stamp}"'])
+    (host_build / "phoned.version").write_text(version + "\n", encoding="ascii")
     print(f"Built {output.name} ({output.stat().st_size:,} bytes)")
 
 

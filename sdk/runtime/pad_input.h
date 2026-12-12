@@ -1,3 +1,4 @@
+// Sequence-checked controller input latches pressed edges until the app polls.
 #pragma once
 #include <stdint.h>
 

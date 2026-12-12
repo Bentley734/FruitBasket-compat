@@ -1,2 +1,0 @@
-[{"slug": "fruityfish_radio", "name": "FruityFish radio", "file": "../FruityFish/fruityfish.elf", "start": "game", "stop": "clean", "running": "udp 9118", "version": "0.1",
-  "description": "Plays your Jellyfin music on the car radio", "homepage": "https://github.com/hadobedo/FruityFish"}]

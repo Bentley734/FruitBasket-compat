@@ -24,22 +24,19 @@ send:
 
 release: all
 	mkdir -p release && cp sdk/build/phoned.elf release/FruitBasket.elf
-	for a in $(filter-out fruitbasket,$(APPS)); do $(MAKE) -C apps/$$a release && cp apps/$$a/build/install-*.elf release/; done   # (FruitBasket: in phoned)
+	for a in $(filter-out fruitbasket $(NOT_SERVED),$(APPS)); do $(MAKE) -C apps/$$a release && cp apps/$$a/build/install-*.elf release/; done   # (FruitBasket: in phoned)
 
-# FruityFish (GPL, github.com/hadobedo/FruityFish), checked out next to this repo: its phone app (FruityFish/phone,
-# built against this checkout) and its radio payload (make -C ../FruityFish)
-FF_PHONE = $(wildcard ../FruityFish/phone)
-RADIO = $(if $(wildcard ../FruityFish/fruityfish.elf),--mirrors repo/fruityfish.json)
+# Apps released on their own GitHub repos (FruityMusic, ps5-mvfg) come from their latest release: repo/mirrors.json.
+# FruitBasket-repo's workflow adds those itself (hourly, or when a release asks); make repo adds them too.
 # apps not served yet (built, not in the repo): mvfg_main, ps5-mvfg for Sword_PDF's main builds - waits for a main release with
 # the code-caves fix (main builds crash next to FruitBasket without it). To serve it: drop it here, and point
 # repo/mvfg_main.json at that release (MVFG_MAIN = --mirrors repo/mvfg_main.json)
-NOT_SERVED := mvfg_main
+NOT_SERVED := mvfg_main   # not in the repo or the release
 MVFG_MAIN =
 repo: $(APPS)
 	@test -n "$(REPO)" || { echo "set REPO=<repo dir>"; exit 1; }
-	$(if $(FF_PHONE),$(MAKE) -B -C $(FF_PHONE) FRUITBASKET=$(CURDIR))   # (-B: a build there against its own SDK copy is not reused)
 	$(MAKE) -C sdk   # phoned: the package "phoned" (repo/phoned.json)
-	python3 sdk/tools/repo.py $(REPO) --mirrors repo/phoned.json --mirrors repo/mirrors.json $(RADIO) $(MVFG_MAIN) $(if $(wildcard repo/local.json),--mirrors repo/local.json) $(addprefix apps/,$(filter-out $(NOT_SERVED),$(APPS))) $(FF_PHONE)
+	python3 sdk/tools/repo.py $(REPO) --mirrors repo/phoned.json --mirrors repo/mirrors.json $(MVFG_MAIN) $(if $(wildcard repo/local.json),--mirrors repo/local.json) $(addprefix apps/,$(filter-out $(NOT_SERVED),$(APPS)))
 
 clean:
 	$(MAKE) -C sdk clean

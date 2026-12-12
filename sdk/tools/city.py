@@ -1,4 +1,5 @@
-# CityHash64 (v1.1) in pure python
+# CityHash64 (v1.1) in pure python: a port of Google's CityHash (https://github.com/google/cityhash, MIT,
+# Copyright (c) 2011 Google, Inc.)
 M=(1<<64)-1
 k0=0xc3a5c85c97cb3127; k1=0xb492b66fbe98f273; k2=0x9ae16a3b2f90404f
 def f64(s,i): return int.from_bytes(s[i:i+8],'little')

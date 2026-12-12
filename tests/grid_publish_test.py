@@ -4,6 +4,7 @@ Usage: python tests/grid_publish_test.py --cc clang
 No PS5 calls, game addresses, or generated payloads are used.
 """
 import argparse
+import os
 from pathlib import Path
 import subprocess
 
@@ -67,7 +68,7 @@ out = root / 'tests/build'
 out.mkdir(parents=True, exist_ok=True)
 c = out / 'grid_publish_host.c'
 c.write_text(harness, encoding='utf-8')
-exe = out / 'grid_publish_host.exe'
+exe = out / ('grid_publish_host.exe' if os.name == 'nt' else 'grid_publish_host')
 subprocess.run([args.cc, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
-                str(c), '-static', '-o', str(exe)], check=True)
+                str(c), *(['-static'] if os.name == 'nt' else []), '-o', str(exe)], check=True)
 subprocess.run([str(exe)], check=True)

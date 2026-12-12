@@ -64,6 +64,13 @@ STYLE_MAP = {
     'COLOR_GRAY_MID':        dict(color='#80858d', guess='guess'),
     'COLOR_TEXT_LIGHT_EMPHASIS_LOW': dict(color='#8b9099', guess='guess'),
     'COLOR_TEXT_LIGHT_EMPHASIS_MEDIUM': dict(color='#bcc1c9', guess='guess'),
+    'COLOR_VALUE_POSITIVE':       dict(color='#7ec850', guess='guess (a positive green; fruitbasket\'s "Running" is this)'),
+    'COLOR_THEME_ACCENT_SECONDARY': dict(color='#78c8ff', guess='Vice Lens palette (light blue)'),
+    'COLOR_VALUE_WARNING':        dict(color='#ffc440', guess='Vice Lens palette (amber)'),
+    'COLOR_VALUE_NEUTRAL':        dict(color='#ffffff', guess='Vice Lens palette (white)'),
+    'COLOR_RED_BRIGHT':           dict(color='#f03c3c', guess='Vice Lens palette (bright red)'),
+    'COLOR_VALUE_NEGATIVE':       dict(color='#e84848', guess='Vice Lens palette (negative red)'),
+    'COLOR_PHONE_OS_BLUE':        dict(color='#4c9dff', guess='guess: the phone OS link blue (look.LINK); not in the Vice Lens palette'),
     '_COLOR_DEFAULT':        dict(color='#ff00ff', guess='unknown colour name: shown magenta so it stands out'),
 }
 POINT_SCALE = 0.85          # @PointSize -> units (PointSize 70 on TXT_Header ~= 60 units measured). guess-ish
@@ -152,12 +159,13 @@ class El:
                                        s_text(s_kid(s_kid(it, 'ScriptEventOp'), 'HashParameter')) if s_kid(it, 'ScriptEventOp') else None))
         self.focusable = any(b[0] == 'uiScreenFocusableBehavior' for b in self.behaviors)
         self.event = next((b[2] for b in self.behaviors if b[2]), None)
-        self.bindings = []      # (member, path)
+        self.bindings = []      # (member, path, Converter node or None)
         bset = s_kid(node, 'BindingSet')
         if bset is not None and s_kid(bset, 'LinkRequests') is not None:
             for it in s_kids(s_kid(bset, 'LinkRequests'), 'Item'):
                 mp, bsu = s_kid(it, 'MemberPath'), s_kid(it, 'BindingSetup')
-                self.bindings.append((strval(mp, 'Path') if mp else None, strval(bsu, 'Path') if bsu else None))
+                self.bindings.append((strval(mp, 'Path') if mp else None, strval(bsu, 'Path') if bsu else None,
+                              s_kid(it, 'Converter')))
         ch = s_kid(node, 'Children')
         self.children = []
         if ch is not None:
@@ -239,18 +247,28 @@ def display_text(e):
 # ---------------------------------------------------------------------------------------------------------------------
 INF = float('inf')
 class Layout:
-    def __init__(self, focused):
+    def __init__(self, focused, values=None):
         self.focused = focused
+        self.values = values or {}      # 'Model.field' -> int (--int)
 
     def shown(self, e):
-        """Rendered?  Visible=false collapses; a Visible binding to *.focusable.Focused shows only on the focused one."""
+        """Rendered?  Visible=false collapses; a Visible binding to *.focusable.Focused shows only on the focused
+        one; a Visible binding to an int seeded with --int shows while its comparison holds (unseeded: ignored)."""
         if e.visible is False: return False
-        for m, p in e.bindings:
-            if m == 'Visible' and p and p.endswith('focusable.Focused'):
+        for m, p, conv in e.bindings:
+            if m != 'Visible': continue
+            if p and p.endswith('focusable.Focused'):
                 a = e.parent
                 while a is not None and not a.focusable: a = a.parent
                 return a is not None and a is self.focused
+            if p in self.values and not bool_of(conv, self.values[p]): return False
         return True
+
+    def alpha(self, e):
+        """CSS opacity 0..1: an Alpha bound to an int seeded with --int (bind_alpha), else the element's own."""
+        for m, p, conv in e.bindings:
+            if m == 'Alpha' and p in self.values: return mapped(conv, self.values[p]) / 100.0
+        return 1.0 if e.alpha is None else e.alpha / 100.0
 
     def takes_space(self, e): return e.visible is not False   # bound visibility (focus ring) keeps its slot
 
@@ -384,11 +402,34 @@ def rgba(hexc, a):
     return 'rgba(%d,%d,%d,%.3f)' % (r, g, b, a)
 def fmt(v): return ('%.2f' % v).rstrip('0').rstrip('.')
 
+def bool_of(conv, v):
+    """bind_if: does the int v satisfy (v OP conv's target)?"""
+    if conv is None: return True
+    tv = s_kid(conv, 'TargetValue')
+    target = int(attrs(tv).get('value', 0)) if tv is not None else 0
+    op = strval(conv, 'Operator') or 'EQUAL'
+    return {'EQUAL': v == target, 'NOT_EQUAL': v != target, 'GREATER': v > target, 'LESS': v < target,
+            'GREATER_EQUAL': v >= target, 'LESS_EQUAL': v <= target}.get(op, v == target)
+
+def mapped(conv, v):
+    """bind_alpha / bind_map: the value for v from the converter's dictionary, else its Default."""
+    if conv is None: return 100
+    table = {}
+    d = s_kid(conv, 'Dictionary')
+    if d is not None:
+        for it in s_kids(d, 'Item'):
+            a = attrs(it)
+            if 'key' in a and 'value' in a: table[int(a['key'])] = int(a['value'])
+    if v not in table: return int(attrs(conv).get('Default', 100))
+    return table[v]
+
 def emit(e, L, debug, parent_xy, out, used_fonts, depth=0):
     if not L.shown(e): return
     x, y, w, h = e.rect; px, py = parent_xy
     cls = ['el', 't-' + short_type(e.type)]
     style = ['left:%spx' % fmt(x - px), 'top:%spx' % fmt(y - py), 'width:%spx' % fmt(w), 'height:%spx' % fmt(h)]
+    op = L.alpha(e)
+    if op < 1.0: style.append('opacity:%s' % fmt(op))
     inner = ''
     if e.type == 'UIRectangle':
         st = look(e.style, '_RECT_DEFAULT') if e.style else {}
@@ -428,7 +469,7 @@ def emit(e, L, debug, parent_xy, out, used_fonts, depth=0):
         short_type(e.type), e.name, fmt(x), fmt(y), fmt(w), fmt(h),
         ' '.join('%s=%s' % (k, fmt(v) if isinstance(v, float) else v) for k, v in e.lp_raw.items()) or '-',
         e.ha[7:], e.va[7:], ('\nstyle ' + e.style) if e.style else '', ('\nevent ' + e.event) if e.event else '',
-        ''.join('\nbind %s <- %s' % b for b in e.bindings))
+        ''.join('\nbind %s <- %s' % b[:2] for b in e.bindings))
     attrs_ = ' data-name="%s" data-type="%s"' % (html.escape(e.name), short_type(e.type))
     if debug:
         attrs_ += ' title="%s"' % html.escape(tip)
@@ -549,6 +590,9 @@ def main():
     ap.add_argument('--rbf', help='render another RBF screen file instead of <app>/build/rbf/screen.rbf')
     ap.add_argument('--focus', default=None, help='name of the focused button (default: first focusable), or "none"')
     ap.add_argument('--sample', action='append', default=[], metavar='KEY=VALUE', help='override slot sample text')
+    ap.add_argument('--int', action='append', default=[], metavar='PATH=N',
+                    help='seed an int for its Visible / Alpha bindings, e.g. --int PhoneApp._widgetHeaderText=11 '
+                         '(repeatable; bindings to unseeded ints are ignored)')
     ap.add_argument('--out', default=None, help='default: <app>/build/preview/app.html')
     ap.add_argument('--scale', type=float, default=0.5, help='display scale of the phone in the HTML (default 0.5)')
     ap.add_argument('--no-png', action='store_true')
@@ -558,6 +602,12 @@ def main():
     if not args.out: args.out = os.path.join(args.app, 'build', 'preview', 'app.html')
     for kv in args.sample:
         k, _, v = kv.partition('='); SAMPLE[k.upper()] = v
+    values = {}
+    for kv in args.int:
+        k, _, v = kv.partition('=')
+        try: values[k.strip()] = int(v)
+        except ValueError: sys.exit('--int %s: %r is not an int' % (kv, v))
+    if 'PhoneNav._widgetHeaderText' in values: values.setdefault('PhoneExt._widgetHeaderText', values['PhoneNav._widgetHeaderText'])   # (ui.PAGE2: the page again)
 
     root, src = load_tree(args)
     focusables = [e for e in root.walk() if e.focusable]
@@ -566,7 +616,7 @@ def main():
         focused = next((e for e in focusables if e.name == args.focus), None)
         if focused is None: sys.exit('no focusable named %s; have: %s' % (args.focus, ', '.join(e.name for e in focusables)))
     else: focused = focusables[0] if focusables else None
-    L = Layout(focused)
+    L = Layout(focused, values)
     W, H = CANVAS
     L.measure(root, W, H); L.arrange(root, 0, 0, W, H)
     if args.tree: print_tree(root, L)

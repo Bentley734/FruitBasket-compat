@@ -1,5 +1,7 @@
 BITS 64
-DEFAULT ABS
+DEFAULT REL                  ; [CTL+...] RIP-relative (ctl.inc); plain game addresses stay absolute
+%define THIS_ORG LOAD_BODY
+%include "ctl.inc"
 ; Load-time file swap for parse-meta-from-memory 0x209de30 (rdi ctx, rsi data, edx size, rcx name|0, r8 out).
 ; The game opens the buffer as a "memory:$%p,%d,%d" stream and never frees or keeps it.
 ; A table entry finds its file by a name the file holds (the needle: a string at BUF + needle, e.g. the screen's own
@@ -9,7 +11,7 @@ DEFAULT ABS
 ; program on it (runtime/edit.c) and answers 1 (made: swap) or 2 (failed: the game keeps its own file).
 SITE   equ 0x209de30
 NEWF   equ 0x46b700
-CTL    equ 0xE7C2000
+CTL    equ CTL+0x000
 READY  equ CTL+0x00         ; u32 1 = BUF filled
 CALLS  equ CTL+0x04
 BUF    equ CTL+0x08         ; u64
@@ -23,7 +25,8 @@ TAB    equ CTL+0x40         ; entries 0x40 (host.c tab_entry):
 ;   +0x24 u32 the original's size  +0x28 u32 waits that timed out  +0x30 u32 hits  +0x38 u64 the original
 LIDX   equ CTL+0x540        ; u32 loads recorded (diagnostics: which file each load is)
 LRING  equ CTL+0x550        ; 8 x 0x20 {u32 size, u32 0, head[16], tail[8]} (entry = LIDX & 7)
-ORG 0x936ac40
+%include "spring.inc"       ; entered from SB_LOAD: done -> its tail
+ORG LOAD_BODY
     push rax
     push rcx
     push r8
@@ -176,7 +179,4 @@ ORG 0x936ac40
     pop r8
     pop rcx
     pop rax
-    push rbp
-    mov rbp, rsp
-    push r15
-    jmp SITE+6
+    jmp SB_LOAD+SB_TAIL

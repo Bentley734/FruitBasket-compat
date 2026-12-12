@@ -9,7 +9,8 @@ import numpy as np
 
 M64 = (1 << 64) - 1
 def key(name):
-    """The game's 64-bit texture key of a TiledTextureId name (MurmurHash3 x64 128, seed 0, first 64 bits)."""
+    """The game's 64-bit texture key of a TiledTextureId name (MurmurHash3 x64 128, seed 0, first 64 bits).
+    MurmurHash3 is by Austin Appleby (https://github.com/aappleby/smhasher, public domain)."""
     b = name.encode(); n = len(b); c1, c2 = 0x87c37b91114253d5, 0x4cf5ad432745937f; h1 = h2 = 0
     rotl = lambda x, r: ((x << r) | (x >> (64 - r))) & M64
     def fmix(k): k ^= k >> 33; k = k * 0xff51afd7ed558ccd & M64; k ^= k >> 33; k = k * 0xc4ceb9fe1a85ec53 & M64; return k ^ (k >> 33)

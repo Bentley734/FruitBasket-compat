@@ -14,13 +14,23 @@ MODELS = ['PhoneApp', 'PhoneAppUI']   # the host's model names (framework.MODELS
                                       # App() (e.g. STATE = INT(2) at the top of a layout) must not name a placeholder
 _FIELDS = [(0, '_widgetHeaderText'), (0, '_widgetSubheaderText'), (1, '_widgetHeaderText')]
 _TFIELDS = [(0, '_widgetHeaderRawText'), (0, '_widgetSubheaderRawText'), (1, '_widgetHeaderRawText')]
-def INT(i): m, f = _FIELDS[i]; return '%s.%s' % (MODELS[m], f)
+EXT = set()   # what this build uses that needs a FruitBasket 0.2 host (PH_CAP_EXT): App.build adds its requirement
+_XINT = ['PhoneExt._widgetSubheaderText', 'PhoneExt2._widgetHeaderText', 'PhoneExt2._widgetSubheaderText']   # ints 4..6 (host slots 11..13)
+_XTEXT = ['PhoneExt._widgetHeaderRawText', 'PhoneExt._widgetSubheaderRawText', 'PhoneExt2._widgetHeaderRawText', 'PhoneExt2._widgetSubheaderRawText']   # texts 6..9
+NINTS, NTEXTS = 7, 10
+def INT(i):                     # app ints 0..2 in the app's models; 3 = NAV2(); 4..6 in PhoneExt / PhoneExt2 (0.2 hosts)
+    assert 0 <= i < NINTS and i != 3, 'INT(%d): ints 0..2 and 4..6 (3 is NAV2())' % i
+    if i >= 4: EXT.add('int %d' % i); return _XINT[i - 4]
+    m, f = _FIELDS[i]; return '%s.%s' % (MODELS[m], f)
 def TEXT(i):                    # app texts 0..2 in the app's models; 3 in the card UI model's spare subheader (host slot 7)
+    assert 0 <= i < NTEXTS, 'TEXT(%d): texts 0..%d' % (i, NTEXTS - 1)
     if i == 3: return 'PhoneCardUI._widgetSubheaderRawText'   # (framework.CARD_MODELS[1])
     if i in (4, 5): return 'PhoneNav._widget%sRawText' % ('Header' if i == 4 else 'Subheader')   # (host slots 8, 9)
+    if i >= 6: EXT.add('text %d' % i); return _XTEXT[i - 6]   # (host slots 10..13)
     m, f = _TFIELDS[i]; return '%s.%s' % (MODELS[m], f)
 def NAME(): return '%s._widgetSubheaderRawText' % MODELS[1]   # the focused app's name (runtime)
 def PAGE(): return 'PhoneNav._widgetHeaderText'    # the active app's page index (single-screen apps: the host sets it)
+def PAGE2(): return 'PhoneExt._widgetHeaderText'    # the page again (0.2 hosts): the build moves PAGE() bindings past 32 here
 def NAV2(): return 'PhoneNav._widgetSubheaderText'   # a spare int of the active app (phone_int(PHONE_NAV2, v)): multi-page apps only
 def FPAGE(): return 'PhoneNav._widgetSubheaderText'  # single-screen apps: the page again, written by the host once it's shown (focus)
 def FOCUS(): return '%s._widgetSubheaderText' % MODELS[1]   # 1 while the app's grid entry has focus (runtime)
@@ -238,13 +248,16 @@ def bind_if(member, path, value, op=None):
 # Each page is its own screen file. page_link(n) on an element: focusing it posts PAGE_<n> (the host then puts page n's
 # file in place), Cross follows the launcher link (framework PAGE_LINK) to page n's loader, a sibling of page 0.
 NPAGES, ABOUT = 8, 7
+VPAGES = 16        # single-screen apps: pages 0..15 (8 and up need a 0.2 host: App.build adds its requirement)
 PAGE_LINK, HOME_LINK = 'app_page_', 'app_home'   # launcher links: to page <i> (PAGE_LINK + i), to page 0
 UP = 'PAGE_UP'     # App(parents={page: UP}): Circle goes back to the tab the page was opened from (single screen)
 SINGLE = False     # App(single=True) while it builds: page_link posts PAGE_<n> on Cross, no loads
 PAGE_MAP = {}      # page number -> index in the app's screen files (App.build sets it; the host's PAGE_<i> is the index)
 def goto(n):
     """Hash parameter of the host's 'next screen = page n' focus event."""
-    assert 0 <= n < NPAGES; return 'PAGE_%d' % PAGE_MAP.get(n, n)
+    assert 0 <= n < VPAGES; i = PAGE_MAP.get(n, n)
+    if i >= NPAGES: EXT.add('page %d' % n)
+    return 'PAGE_%d' % i
 def selectable(hash_param):
     """Behavior: Cross posts CELLPHONE script event hash_param (an app event name via event())."""
     return ITEM('uiScreenSelectableBehavior', V('Name', 'selectable'), V('Flags', 'OP_TRIGGER_FLAGS_ON_SELECT'),
@@ -268,6 +281,53 @@ def switch(name, on, lp=None, on_color='COLOR_THEME_ACCENT_PRIMARY', off_color='
     return panel('PAN_%s' % name, [rect('RECT_%sOff' % name, color=off_color, radius=h // 2, binding=off()),
                                    rect('RECT_%sOn' % name, color=on_color, radius=h // 2, binding=on()),
                                    knob(False, off()), knob(True, on())], lp or LP(w, h, ha='HALIGN_RIGHT', va='VALIGN_CENTER', m=(0, 0, 24, 0)))
+def _round_key(name, glyph, d, bg, accent, lp):
+    """A round key (a circle with a glyph) that turns `accent` while its row has focus: the visible - / + of a row."""
+    return panel('PAN_%s' % name, [rect('RECT_%sBg' % name, color=bg, radius=d // 2, lp=FILL()),
+                                   rect('RECT_%sHi' % name, color=accent, radius=d // 2, lp=FILL(), binding=focus_binding()),
+                                   label('TXT_%s' % name, glyph, 'WIDGET_HEADER_TEXT', CENTER(), color='COLOR_PURE_WHITE', size=d * 3 // 4)], lp)
+def stepper(name, ev, title=None, text=' ', binding=None, w=640, h=88, vw=240, size=34, minus='\u2212', plus='+',
+            color='COLOR_PURE_WHITE', value_color='COLOR_PURE_WHITE', bg='COLOR_GRAY_XDARK', key='COLOR_GRAY_MID',
+            accent='COLOR_THEME_ACCENT_PRIMARY', d=56, lp=None, extra=None):
+    """A row that changes a value: `title` at the left, then [minus] value [plus] at the right, drawn as round keys that
+    light up while the row has focus. D-pad Left / Right post app event `ev` (Left with PHONE_EV_LEFT, see adjustable());
+    Cross posts `ev` like Right. One event for both directions. The value: `text`, or a label bound with `binding`
+    (e.g. bind_text(TEXT(4)), set from C), centred in a box vw wide. title=None: just the keys and the value (vw fills
+    the row). For a list of choices pass minus='\u2039', plus='\u203a' (< >). Hold: phone_repeat() in C (phone.h).
+    extra: more children drawn in the row (e.g. value labels shown by bindings); the row stays one focusable, so a
+    column with nav(None) steps onto it (a panel around it would be skipped)."""
+    if title is None: vw = w - 2 * (d + 12)
+    m = 12 if title is None else 20
+    kids = [rect('RECT_%sHi' % name, color=bg, radius=16 if title else h // 2, lp=FILL(), binding=focus_binding())]
+    if title: kids.append(label('TXT_%sTitle' % name, title, 'WIDGET_SUBHEADER_TEXT', LP(ha='HALIGN_LEFT', va='VALIGN_CENTER', m=(24, 0, 0, 0)),
+                                color=color, size=size))
+    kids += [_round_key('%sMinus' % name, minus, d, key, accent, LP(d, d, ha='HALIGN_RIGHT', va='VALIGN_CENTER', m=(0, 0, m + d + vw, 0))),
+             label('TXT_%s' % name, text, 'WIDGET_SUBHEADER_TEXT', LP(vw, ha='HALIGN_RIGHT', va='VALIGN_CENTER', m=(0, 0, m + d, 0)),
+                   color=value_color, size=size, halign='CENTER', binding=binding),
+             _round_key('%sPlus' % name, plus, d, key, accent, LP(d, d, ha='HALIGN_RIGHT', va='VALIGN_CENTER', m=(0, 0, m, 0)))]
+    kids += extra or []
+    return panel('BTN_%s' % name, kids, lp or LP(w, h, ha='HALIGN_CENTER'), [focusable(), selectable(event(ev)), adjustable(ev)])
+def slider(name, ev, title, value, maximum, text=' ', binding=None, hint=None, w=640, size=34, color='COLOR_PURE_WHITE',
+           value_color='COLOR_THEME_ACCENT_PRIMARY', hint_color='COLOR_TEXT_LIGHT_EMPHASIS_LOW', bg='COLOR_GRAY_XDARK',
+           key='COLOR_GRAY_MID', accent='COLOR_THEME_ACCENT_PRIMARY', d=64, lp=None):
+    """A slider row: `title` and the value (`text` / `binding`) on top, under them [-] a filling track [+] (the track is
+    int `value` of int `maximum`, paths, e.g. INT(0), INT(1)), then `hint` (small, e.g. 'Tap for 1 ms, hold to go
+    faster'). Events as stepper(): Left / Right on the row post `ev`; make a held direction speed up in C with
+    phone_repeat() (phone.h): fine steps for taps, coarse ones while held."""
+    top, keys_y = 18, 18 + size + 22
+    h = keys_y + d + (18 + 26 + 16 if hint else 20)
+    tw = w - 2 * (24 + d + 20)
+    kids = [rect('RECT_%sHi' % name, color=bg, radius=16, lp=FILL(), binding=focus_binding()),
+            label('TXT_%sTitle' % name, title, 'WIDGET_SUBHEADER_TEXT', LP(ha='HALIGN_LEFT', va='VALIGN_TOP', m=(24, top, 0, 0)), color=color, size=size),
+            label('TXT_%s' % name, text, 'WIDGET_SUBHEADER_TEXT', LP(ha='HALIGN_RIGHT', va='VALIGN_TOP', m=(0, top, 24, 0)),
+                  color=value_color, size=size, binding=binding),
+            _round_key('%sMinus' % name, '\u2212', d, key, accent, LP(d, d, ha='HALIGN_LEFT', va='VALIGN_TOP', m=(24, keys_y, 0, 0))),
+            meter('METER_%s' % name, tw, 14, binding=bind_meter(value, maximum),
+                  lp=LP(tw, 14, ha='HALIGN_LEFT', va='VALIGN_TOP', m=(24 + d + 20, keys_y + (d - 14) // 2, 0, 0))),
+            _round_key('%sPlus' % name, '+', d, key, accent, LP(d, d, ha='HALIGN_RIGHT', va='VALIGN_TOP', m=(0, keys_y, 24, 0)))]
+    if hint: kids.append(label('TXT_%sHint' % name, hint, 'WIDGET_SUBHEADER_TEXT', LP(ha='HALIGN_CENTER', va='VALIGN_TOP', m=(0, keys_y + d + 14, 0, 0)),
+                               color=hint_color, size=26))
+    return panel('BTN_%s' % name, kids, lp or LP(w, h, ha='HALIGN_CENTER'), [focusable(), selectable(event(ev)), adjustable(ev)])
 def _invert_alpha(b):
     """An alpha binding made by bind_alpha (dictionary + default): 100 <-> 0 in every entry and the default."""
     def walk(n):

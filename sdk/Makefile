@@ -18,11 +18,13 @@ LAYOUT_DEPS := $(wildcard layout/phonekit/*.py)
 
 all: $(B)/phoned.elf
 
-# its version: FB_VERSION (proto.h; make DEV=1: FB_VERSION.<yymmddHHMM>, test builds that update each other) -
-# build/phoned.version, the repo's "phoned" package; a newer installed one takes over from an older running one
+# its version: FB_VERSION (proto.h) - build/phoned.version, the repo's "phoned" package; a newer installed one takes over
+# from an older running one. A test build keeps the version: one of the same version takes over by its build stamp
+# (FB_STAMP, the newest input's time), so the version shown is never a timestamp
 FB_VER := $(shell sed -n 's/^\#define FB_VERSION *"\([^"]*\)".*/\1/p' $(RT)/proto.h)
-$(B)/phoned.elf: $(RT)/host.c $(RT)/edit.c $(RT)/proto.h $(RT)/fbutil.h $(RT)/sha256.h $(RT)/copy_bounds.h $(B)/files.h $(B)/caves.h $(B)/store.h
-	$(eval PV := $(FB_VER)$(if $(DEV),.$(shell date +%y%m%d%H%M)))
+FB_COMPAT_REV := 18
+$(B)/phoned.elf: $(RT)/host.c $(RT)/edit.c $(RT)/proto.h $(RT)/fbutil.h $(RT)/sha256.h $(RT)/copy_bounds.h $(RT)/foreground_pad.h $(RT)/legacy_video.h $(RT)/digamma_controls.h $(B)/files.h $(B)/caves.h $(B)/store.h
+	$(eval PV := $(FB_VER)-compat$(FB_COMPAT_REV))
 	$(CC) $(CFLAGS) -DPHONED_VERSION='"$(PV)"' -DFB_STAMP='"PHSTAMP:$(shell cat $^ | sha1sum | cut -c1-16):$(shell stat -c %Y $^ | sort -n | tail -1)"' -o $@ $(RT)/host.c -lkernel_sys
 	echo $(PV) > $(B)/phoned.version
 
@@ -43,7 +45,7 @@ check:
 	@test -n "$(GTA6_UI_DIR)" || { echo "set GTA6_UI_DIR to the extracted UI files"; exit 1; }
 	python3 -c 'import sys; sys.path.insert(0, "layout"); from phonekit import framework; framework.check(sys.argv[1])' $(B)
 
-$(B)/caves.h: $(wildcard $(RT)/*.asm) $(RT)/mkcaves.py
+$(B)/caves.h: $(wildcard $(RT)/*.asm) $(RT)/spring.inc $(RT)/host.c $(RT)/mkcaves.py
 	python3 $(RT)/mkcaves.py $(B)
 
 PS5 ?=

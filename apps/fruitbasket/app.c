@@ -26,7 +26,7 @@
 #define DEFAULT_SOURCE "https://github.com/hadobedo/FruitBasket-repo"
 #define SOURCES FB_ROOT "/sources.txt"
 #define CACHE   FB_ROOT "/cache"
-#define ICONS   CACHE "/icons"                 // <slug>_<version>.bc7: the repos' app icons (ICON_SIZE bytes)
+#define ICONS   CACHE "/icons"                 // <sha256>.bc7: the repos' app icons (ICON_SIZE bytes; <slug>_<version>.bc7 from a repo without IconSHA256)
 #define ICON_SIZE 16384
 #define ROWS    6                       // layout.py ROWS (rows 0-2 in TEXT(0) / TEXT(1), 3-5 in TEXT(4) / TEXT(5): a text is 511 bytes)
 #define MAXPKG  128
@@ -46,9 +46,11 @@
 #define BODY_W   784                    // W - 2 * pt(15)
 #define BODY_LINES 10                   // BODY_LINES
 
-struct pkg { char slug[24], name[48], version[16], date[16], desc[96], changes[128], file[160], sha[65], icon[160], kind[12], depends[96], start[8], stop[8], restart[12], running[128]; uint32_t size; int src; };   // kind: "payload" or an app
+struct pkg { char slug[24], name[48], version[16], date[16], desc[96], changes[128], file[160], sha[65], icon[160], iconsha[65], kind[12], depends[96], start[8], stop[8], restart[12], running[128], update[12]; uint32_t size; int src; };   // kind: "payload" or an app
+static void icon_cached(const struct pkg *p, char *o, size_t n) {   // where a package's icon is cached
+    if (p->iconsha[0]) snprintf(o, n, ICONS "/%.64s.bc7", p->iconsha); else snprintf(o, n, ICONS "/%s_%s.bc7", p->slug, p->version); }
 struct src { char url[200], shown[200], name[48]; int err; };   // url: what is fetched; shown: as written
-struct inst { char slug[24], name[48], version[16], depends[96], running[128]; uint32_t size; int payload; };
+struct inst { char slug[24], name[48], version[16], depends[96], running[128]; uint32_t size; int payload, sent; };   // sent: on the phone without an app.elf (sent straight to the ELF loader: phoned/apps); size unknown
 
 // ---- shared with the worker thread (g_mu) ----
 #define VP(v) (*(v) >= '0' && *(v) <= '9' ? "v" : ""), (v)   // "v0.1"; a name (test32) as is
@@ -115,9 +117,9 @@ static int parse_packages(char *text, int src, struct pkg *out, int max) {
                    field(line, "Version", p.version, sizeof p.version) || field(line, "Date", p.date, sizeof p.date) ||
                    field(line, "Description", p.desc, sizeof p.desc) || field(line, "Changes", p.changes, sizeof p.changes) ||
                    field(line, "Filename", p.file, sizeof p.file) || field(line, "SHA256", p.sha, sizeof p.sha) ||
-                   field(line, "Icon", p.icon, sizeof p.icon) || field(line, "Kind", p.kind, sizeof p.kind) ||
+                   field(line, "Icon", p.icon, sizeof p.icon) || field(line, "IconSHA256", p.iconsha, sizeof p.iconsha) || field(line, "Kind", p.kind, sizeof p.kind) ||
                    field(line, "Depends", p.depends, sizeof p.depends) || field(line, "Start", p.start, sizeof p.start) || field(line, "Stop", p.stop, sizeof p.stop) || field(line, "Restart", p.restart, sizeof p.restart) ||
-                   field(line, "Running", p.running, sizeof p.running)) {}
+                   field(line, "Running", p.running, sizeof p.running) || field(line, "Update", p.update, sizeof p.update)) {}
         else if (field(line, "Size", num, sizeof num)) p.size = (uint32_t)strtoul(num, NULL, 10);
         if (nl) *nl = '\n';
         line = nl ? nl + 1 : NULL;
@@ -130,6 +132,15 @@ static int parse_packages(char *text, int src, struct pkg *out, int max) {
 
 // ---- files ----
 static char *slurp(const char *path, size_t max) { return fb_slurp(path, max, NULL); }
+static int host_has(const char *word) {   // the running phoned's abilities (phoned/version: "<version> hot apps", host.c)
+    char *v = slurp(FB_ROOT "/phoned/version", 128), *sv = NULL; int has = 0;
+    if (v) { strtok_r(v, " \n", &sv); for (char *w; !has && (w = strtok_r(NULL, " \n", &sv)); ) has = !strcmp(w, word); free(v); }
+    return has;
+}
+static int host_hot(void) { return host_has("hot"); }     // phoned: a newer one takes over while the game runs
+static int host_apps(void) { return host_has("apps"); }   // app updates show at once; FruitBasket's own once you leave it
+static int host_live(void) { return host_has("live"); }   // payloads marked Update: live are swapped mid-game
+static int live_payload(const char *upd) { return !strcmp(upd, "live") && host_live(); }   // swapped mid-game (host.c payload_update)
 #define put fb_put
 static void json_put(FILE *f, const char *key, const char *v, int last) {
     fprintf(f, " \"%s\": \"", key); for (; *v; v++) { if (*v == '"' || *v == '\\') fputc('\\', f); if ((unsigned char)*v >= ' ') fputc(*v, f); }
@@ -166,13 +177,24 @@ static void refresh(void) {
         if (txt) { n += parse_packages(txt, i, all + n, MAXPKG - n); free(txt); }
     }
     pthread_mutex_lock(&g_mu); memcpy(g_pkg, all, n * sizeof *all); g_npkg = n; memcpy(g_src, srcs, sizeof srcs); g_nsrc = ns; pthread_mutex_unlock(&g_mu);
-    mkdir(ICONS, 0777);
-    for (int i = 0; i < n; i++) {   // the icons not cached yet (one per version)
+    mkdir(CACHE, 0777); mkdir(ICONS, 0777);
+    for (int i = 0; i < n; i++) {   // the icons not cached yet (by hash: fetched once, until the repo's IconSHA256 changes)
         char ip[128], url[400]; struct stat st; uint8_t *b; size_t len;
         if (!all[i].icon[0]) continue;
-        snprintf(ip, sizeof ip, ICONS "/%s_%s.bc7", all[i].slug, all[i].version); if (!stat(ip, &st)) continue;
+        icon_cached(&all[i], ip, sizeof ip); if (!stat(ip, &st)) continue;
         snprintf(url, sizeof url, "%s%s", srcs[all[i].src].url, all[i].icon);
-        if (!net_get(url, &b, &len, ICON_SIZE, NULL)) { if (len == ICON_SIZE) put(ip, b, len); free(b); }
+        if (!net_get(url, &b, &len, ICON_SIZE, NULL)) {
+            char h[65] = ""; struct sha256 s; sha256_init(&s); sha256_update(&s, b, len); sha256_hex(&s, h);
+            if (len == ICON_SIZE && (!all[i].iconsha[0] || !strcasecmp(h, all[i].iconsha))) put(ip, b, len);
+            else phone_log("icon %s: %zu bytes, sha256 %s (expected %s)", url, len, h, all[i].iconsha);
+            free(b); }
+    }
+    if (n) {   // the cached icons no listed app shows any more (an older version's, a source removed)
+        DIR *d = opendir(ICONS); struct dirent *e; char ip[128], want[128];
+        while (d && (e = readdir(d))) { if (e->d_name[0] == '.') continue; snprintf(ip, sizeof ip, ICONS "/%s", e->d_name); int used = 0;
+            for (int i = 0; i < n && !used; i++) if (all[i].icon[0]) { icon_cached(&all[i], want, sizeof want); used = !strcmp(want, ip); }
+            if (!used) unlink(ip); }
+        if (d) closedir(d);
     }
     g_dirty = 1;
     time_t t = time(NULL); struct tm tm; localtime_r(&t, &tm);
@@ -197,6 +219,7 @@ static void write_appjson(const struct pkg *p, const char *dir, const char *h, c
     if (f) { fputs("{\n", f); json_put(f, "name", p->name, 0); json_put(f, "slug", p->slug, 0); json_put(f, "version", p->version, 0);
              json_put(f, "description", p->desc, 0); if (p->kind[0]) json_put(f, "kind", p->kind, 0);
              if (p->start[0]) json_put(f, "start", p->start, 0); if (p->stop[0]) json_put(f, "stop", p->stop, 0); if (p->restart[0]) json_put(f, "restart", p->restart, 0); if (p->running[0]) json_put(f, "running", p->running, 0); if (p->depends[0]) json_put(f, "depends", p->depends, 0);
+             if (p->update[0]) json_put(f, "update", p->update, 0);
              json_put(f, "sha256", h, 0); json_put(f, "source", url, 1); fputs("}\n", f); fclose(f); rename(jt, jp); }
 }
 static int install_one(const struct pkg *p) {   // 0: installed
@@ -214,26 +237,32 @@ static int install_one(const struct pkg *p) {   // 0: installed
     status("Installing %s %s\xe2\x80\xa6", p->name, p->version);
     snprintf(dir, sizeof dir, FB_APPS "/%s", p->slug); mkdir(FB_ROOT, 0777); mkdir(FB_APPS, 0777); mkdir(dir, 0777);
     snprintf(path, sizeof path, "%s/app.elf", dir);
-    if (put(path, b, len)) { free(b); status("Couldn't save %s", p->name); return -1; }
+    if (put(path, b, len)) {   // (phoned may have just put the same build there: a new phoned installs the FruitBasket app it carries)
+        char have[65] = ""; size_t hl = 0; uint8_t *hb = (uint8_t *)fb_slurp(path, ELF_MAX, &hl);
+        if (hb) { struct sha256 s2; sha256_init(&s2); sha256_update(&s2, hb, hl); sha256_hex(&s2, have); free(hb); }
+        if (strcasecmp(have, h)) { free(b); status("Couldn't save %s", p->name); return -1; }
+        phone_log("%s: already there (saved by phoned)", path);
+    }
     free(b);
     char jp[128]; write_appjson(p, dir, h, url);
     snprintf(jp, sizeof jp, "%s/disabled", dir); unlink(jp);
-    { char ip[128]; snprintf(ip, sizeof ip, ICONS "/%s_%s.bc7", p->slug, p->version); size_t il = 0; uint8_t *ib = (uint8_t *)fb_slurp(ip, ICON_SIZE, &il);
+    { char ip[128]; icon_cached(p, ip, sizeof ip); size_t il = 0; uint8_t *ib = (uint8_t *)fb_slurp(ip, ICON_SIZE, &il);
       snprintf(jp, sizeof jp, "%s/icon.bc7", dir); if (ib && il == ICON_SIZE) put(jp, ib, il); free(ib); }
     phone_log("installed %s %s (%zu bytes, sha256 %s)", p->slug, p->version, len, h);
     if (!strcmp(p->kind, "host")) {   // phoned itself: the running one hands over to it once the game isn't running (host.c host_tick)
-        status("%s %s installed \xc2\xb7 %s", p->name, p->version, !strcmp(p->restart, "required") ? "close the game to finish" : "it takes over when the game closes");
+        status("%s %s installed \xc2\xb7 %s", p->name, p->version, !strcmp(p->restart, "required") ? "close the game to finish" : host_hot() ? "it takes over now" : "it takes over when the game closes");
         return 0;
     }
     if (!strcmp(p->kind, "payload")) {   // phoned starts it once a boot (<dir>/booted); "boot": not mid-game, from the next boot on
         // (already running - sent by hand, or by an older install: only the package is new; launch() is 0 when sent)
-        if (fb_running(p->running)) { status("%s %s installed \xc2\xb7 already running", p->name, p->version); return 0; }
-        if (strcmp(p->start, "boot") && !launch(path)) { char t[32]; int n = snprintf(t, sizeof t, "%ld\n", fb_boot_time()); snprintf(jp, sizeof jp, "%s/booted", dir); put(jp, t, (size_t)n); }
+        // (phoned sees app.elf changed under the running copy: it restarts it once the game isn't running - host.c payload_update)
+        if (fb_running(p->running)) { status("%s %s installed \xc2\xb7 %s", p->name, p->version, live_payload(p->update) ? "it updates now" : p->stop[0] || p->update[0] ? "close the game to finish" : "it updates the next time it starts"); return 0; }
+        if (strcmp(p->start, "boot") && !launch(path)) { char t[32]; int n = snprintf(t, sizeof t, "%ld\n", fb_boot_time()); snprintf(jp, sizeof jp, "%s/booted", dir); put(jp, t, (size_t)n); fb_started_put(dir, path, h); }
         return 0;
     }
     if (!strcmp(p->slug, APP_SLUG)) {   // itself: phoned starts the new build when the game closes or restarts (host.c pending_apply)
         snprintf(jp, sizeof jp, "%s/pending", dir); FILE *f = fopen(jp, "w"); if (f) fclose(f);
-        status("%s %s installed \xc2\xb7 restart the game to use it", p->name, p->version); return 0;
+        status("%s %s installed \xc2\xb7 %s", p->name, p->version, host_apps() ? "it updates once you leave it" : "restart the game to use it"); return 0;
     }
     if (launch(path)) status("%s %s installed \xc2\xb7 it starts with FruitBasket", p->name, p->version);
     else status("%s %s installed", p->name, p->version);
@@ -274,7 +303,7 @@ static void install_deps(const struct pkg *p) {   // its Depends first (if missi
             status("%s updated", names); return; }
     }
     if (install_one(p)) { copy(g_fail, sizeof g_fail, p->slug); return; }
-    if (names[0]) status("%s %s installed with %s%s", p->name, p->version, names, !strcmp(p->slug, APP_SLUG) ? " \xc2\xb7 restart the game" : "");
+    if (names[0]) status("%s %s installed with %s%s", p->name, p->version, names, !strcmp(p->slug, APP_SLUG) ? host_apps() ? " \xc2\xb7 it updates once you leave it" : " \xc2\xb7 restart the game" : "");
     else if (!strcmp(p->kind, "payload")) status(strcmp(p->start, "boot") ? "%s %s installed \xc2\xb7 running" : "%s %s installed \xc2\xb7 it starts at the next boot", p->name, p->version);
 }
 static struct pkg g_all[16]; static int g_nall;   // Update All: the apps to update, in order (g_job_install 2)
@@ -319,6 +348,18 @@ static void scan_installed(void) {
         if (!in->name[0]) copy(in->name, sizeof in->name, in->slug);
     }
     if (d) closedir(d);
+    {   // apps on the phone with no install folder (sent straight to the ELF loader: make send, a test build): phoned/apps
+        char *b = slurp(FB_ROOT "/phoned/apps", 4096), *sv = NULL;
+        for (char *l = b ? strtok_r(b, "\n", &sv) : NULL; l && g_ninst < MAXINST; l = strtok_r(NULL, "\n", &sv)) {
+            char *tab = strchr(l, '\t'), *ver = NULL; if (tab) { *tab++ = 0; if ((ver = strchr(tab, '\t'))) *ver++ = 0; }
+            if (!l[0] || strlen(l) > 23) continue;
+            int have = 0; for (int i = 0; i < g_ninst; i++) if (!strcmp(g_inst[i].slug, l)) have = 1;
+            if (have) continue;
+            struct inst *in = &g_inst[g_ninst++]; memset(in, 0, sizeof *in); in->sent = 1;
+            copy(in->slug, sizeof in->slug, l); copy(in->name, sizeof in->name, tab && *tab ? tab : l); if (ver) copy(in->version, sizeof in->version, ver);
+        }
+        free(b);
+    }
     {   // phoned: the running one's version (phoned/version), or its installed package's if newer (it takes over later)
         char run[24] = ""; char *v = slurp(FB_ROOT "/phoned/version", 64); if (v) { sscanf(v, "%23s", run); free(v); }
         struct inst *h = NULL; for (int i = 0; i < g_ninst; i++) if (!strcmp(g_inst[i].slug, "phoned")) h = &g_inst[i];
@@ -485,7 +526,10 @@ static int job_pct(const char *slug) {   // the download's percentage if slug is
     uint32_t t = g_total ? g_total : 1; return g_got >= t ? 100 : (int)((uint64_t)g_got * 100 / t);
 }
 static const char *start_text(const char *start) {   // when a payload loads (repo Start)
-    return !strcmp(start, "game") ? "Starts with the game" : !strcmp(start, "boot") ? "Send FruitBasket before the game" : "Loads anytime";
+    return !strcmp(start, "game") ? "Starts with the game" : !strcmp(start, "boot") ? "Loads before the game starts" : "Loads at once";
+}
+static const char *update_text(const char *upd, const char *stop) {   // when a new build replaces a running payload (repo Update / Stop)
+    return live_payload(upd) ? "Updates while you play" : !strcmp(upd, "takeover") || !strcmp(upd, "live") || !strcmp(stop, "clean") || !strcmp(stop, "kill") ? "Updates when the game closes" : "Updates the next time it starts";
 }
 static const char *stop_text(const char *stop) { return !strcmp(stop, "clean") ? "Uninstall stops it" : !strcmp(stop, "kill") ? "Off or uninstall ends it" : "Runs until a restart"; }   // (repo Stop)
 // a payload being removed: its stop file (repo Stop: clean), or ended by name (kill). 1: it stops; 0: it runs on
@@ -548,9 +592,9 @@ static void render_list(void) {
             uint32_t sz = p ? p->size : in->size;
             if (g_page == 1 && p) payload_line(t3, sizeof t3, deps_for(p->slug, p->depends), &sz, NULL);
             else for (int x = 0; x < g_ninst; x++) if (&g_inst[x] != in && has_dep(deps, g_inst[x].slug)) sz += g_inst[x].size;
-            if (!strcmp(p ? p->kind : "", "payload") || (in && in->payload)) copy(r2, sizeof r2, "Payload"); else kb(r2, sizeof r2, sz);
+            if (!strcmp(p ? p->kind : "", "payload") || (in && in->payload)) copy(r2, sizeof r2, "Payload"); else if (!sz) r2[0] = 0; else kb(r2, sizeof r2, sz);
             if (g_page == 2) { snprintf(icon[i], sizeof icon[i], FB_APPS "/%s/icon.bc7", in->slug); struct stat ist; if (stat(icon[i], &ist) && p) icon[i][0] = 0; }
-            if (!icon[i][0] && p) snprintf(icon[i], sizeof icon[i], ICONS "/%s_%s.bc7", p->slug, p->version);
+            if (!icon[i][0] && p) icon_cached(p, icon[i], sizeof icon[i]);
         } else if (!i && !total) copy(l1, sizeof l1, g_page == 1 ? (g_busy ? "Looking for apps\xe2\x80\xa6" : "No apps yet") : g_page == 2 ? "No apps installed yet" : "No sources");
         if (g_rowpkg[i] >= 0) filled = i + 1;
         // each line as wide as its column leaves: the right column's text (and a gap) on the first two
@@ -612,6 +656,7 @@ static void render_details(void) {
     char src[48] = "", meta[200], line[200]; if (p) { pthread_mutex_lock(&g_mu); if (p->src < g_nsrc) copy(src, sizeof src, g_src[p->src].name); pthread_mutex_unlock(&g_mu); }
     if (in && p && vercmp(p->version, in->version) > 0) snprintf(t, sizeof t, "%s%s \xe2\x86\x92 %s%s", VP(in->version), VP(p->version));
     else snprintf(t, sizeof t, "%s%s%s", in ? "Installed \xc2\xb7 " : "Version ", VP(in ? in->version : p->version));
+    if (!size) sz[0] = 0;
     // under the name: installed or not, the version, size, source
     snprintf(meta, sizeof meta, "%s%s%s%s%s", t, sz[0] ? " \xc2\xb7 " : "", sz, src[0] || !p ? " \xc2\xb7 " : "", src[0] ? src : !p ? "Not in your sources" : "");
     char st[200]; double st_t; pthread_mutex_lock(&g_mu); copy(st, sizeof st, g_status); st_t = g_status_t; pthread_mutex_unlock(&g_mu);
@@ -627,7 +672,8 @@ static void render_details(void) {
     text_if_changed(2, meta);
     // the depiction: DESCRIPTION, WHAT'S NEW (gray headings), a blank line before each
     ADD("%sDESCRIPTION~s~~n~%s", DIM, p && p->desc[0] ? p->desc : "No description");
-    if ((p && !strcmp(p->kind, "payload")) || (in && in->payload)) ADD("~n~Payload \xc2\xb7 %s \xc2\xb7 %s", start_text(p ? p->start : ""), stop_text(p ? p->stop : ""));
+    if ((p && !strcmp(p->kind, "payload")) || (in && in->payload)) ADD("~n~Payload \xc2\xb7 %s \xc2\xb7 %s \xc2\xb7 %s", start_text(p ? p->start : ""), update_text(p ? p->update : "", p ? p->stop : ""), stop_text(p ? p->stop : ""));
+    else if (host_apps() && !(p && !strcmp(p->kind, "host")) && strcmp(g_sel, APP_SLUG)) ADD("~n~Loads at once \xc2\xb7 Updates while you play");
     if (p && p->changes[0]) ADD("~n~~n~%sWHAT'S NEW IN %s~s~~n~%s", DIM, p->version, p->changes);
     #undef ADD
     text_if_changed(4, b);   // (its own text: the lists' columns never reach this wrapped label)
@@ -652,14 +698,14 @@ static void render_details(void) {
             else copy(l2, sizeof l2, start_text(dp ? dp->start : ""));
             char upd[64]; snprintf(upd, sizeof upd, "~COLOR_PHONE_OS_BLUE~Update to %s%s~s~", VP(dp ? dp->version : ""));   // (the Update button above installs it)
             const char *l3 = up ? upd : !di ? "~COLOR_PHONE_OS_BLUE~Not installed \xc2\xb7 Cross installs it~s~"
-                           : host ? (stale(s) ? "~COLOR_PHONE_OS_BLUE~Updated \xc2\xb7 close the game to finish~s~" : "Updates when the game is closed") : stop_text(dp ? dp->stop : "");
+                           : host ? (stale(s) ? "~COLOR_PHONE_OS_BLUE~Updated \xc2\xb7 close the game to finish~s~" : host_hot() ? "Updates while you play" : "Updates when the game is closed") : update_text(dp ? dp->update : "", dp ? dp->stop : "");
             snprintf(sub, sizeof sub, "%s~n~%s~n~%s", fp, l2, l3);
         }
     }
     text_if_changed(1, inc[0] ? inc : DIM "None~s~"); text_if_changed(5, sub[0] ? sub : " ");
     char ip[128] = ""; struct stat ist;
     if (in) { snprintf(ip, sizeof ip, FB_APPS "/%s/icon.bc7", in->slug); if (stat(ip, &ist)) ip[0] = 0; }
-    if (!ip[0] && p) snprintf(ip, sizeof ip, ICONS "/%s_%s.bc7", p->slug, p->version);
+    if (!ip[0] && p) icon_cached(p, ip, sizeof ip);
     picture_if_changed(PIC_DETAIL, ROWS, ip);
 }
 static void render(void) {
