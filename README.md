@@ -2,7 +2,7 @@
 
 Compat20 keeps the FruitBasket 0.2.3 merge and the registration fix for existing Digamma and Plex Video apps. It adds a Leonida profile that leaves FruitBasket's optional closed-phone native-call hook disabled. This avoids changing the routine Leonida verifies at startup.
 
-For a Leonida session, start from a fresh PS5 boot and load the Leonida profile as the only FruitBasket host before GTA. The profile keeps the phone, game-controller, and live-picture APIs. Closed-phone native calls, the SDK game-heap allocator, and automatic host handover are unavailable in this profile.
+For a Leonida session, start from a fresh PS5 boot. Load the FruitBasket Leonida profile first as the only FruitBasket host, then load LeonidaLoader, then start GTA VI. The profile keeps the phone, game-controller, and live-picture APIs. Closed-phone native calls, the SDK game-heap allocator, and automatic host handover are unavailable in this profile.
 
 FruitBasket 0.2.3 requires a newer FruityMusic radio or PedSwitcher payload before auto-starting those packages. This also affects the older Vault radio packaged under the `fruityfish_radio` slug.
 
