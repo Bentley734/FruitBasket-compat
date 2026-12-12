@@ -1,6 +1,6 @@
 # FruitBasket Compat
 
-Compat18 merges FruitBasket 0.2.3, including its save-loading fix. The fork supports the existing Digamma and Plex Video apps alongside the proposed foreground picture and controller SDK. Launch the updated host after a fresh PS5 boot to pick up the new host layout.
+Compat19 keeps the FruitBasket 0.2.3 merge and fixes registration for the existing Digamma and Plex Video apps. It accepts both layouts of their version 3 registration, including the padding used in the released PS5 builds. Launch the updated host after a fresh PS5 boot.
 
 FruitBasket 0.2.3 requires a newer FruityMusic radio or PedSwitcher payload before auto-starting those packages. This also affects the older Vault radio packaged under the `fruityfish_radio` slug.
 

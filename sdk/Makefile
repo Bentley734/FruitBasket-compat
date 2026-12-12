@@ -22,7 +22,7 @@ all: $(B)/phoned.elf
 # from an older running one. A test build keeps the version: one of the same version takes over by its build stamp
 # (FB_STAMP, the newest input's time), so the version shown is never a timestamp
 FB_VER := $(shell sed -n 's/^\#define FB_VERSION *"\([^"]*\)".*/\1/p' $(RT)/proto.h)
-FB_COMPAT_REV := 18
+FB_COMPAT_REV := 19
 $(B)/phoned.elf: $(RT)/host.c $(RT)/edit.c $(RT)/proto.h $(RT)/fbutil.h $(RT)/sha256.h $(RT)/copy_bounds.h $(RT)/foreground_pad.h $(RT)/legacy_video.h $(RT)/digamma_controls.h $(B)/files.h $(B)/caves.h $(B)/store.h
 	$(eval PV := $(FB_VER)-compat$(FB_COMPAT_REV))
 	$(CC) $(CFLAGS) -DPHONED_VERSION='"$(PV)"' -DFB_STAMP='"PHSTAMP:$(shell cat $^ | sha1sum | cut -c1-16):$(shell stat -c %Y $^ | sort -n | tail -1)"' -o $@ $(RT)/host.c -lkernel_sys

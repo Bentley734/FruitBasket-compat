@@ -21,11 +21,16 @@ static void texture(struct ph_reg *r, unsigned index, uint64_t key, unsigned sid
 }
 
 int main(void) {
+    // Both shipped v3 apps send sizeof their registration, including the x64 tail padding.
+    const size_t shipped_v3_size = 672;
     struct ph_reg r = {.h = {.slug = "digamma"}, .npages = 1, .npics = 1,
                        .glyph = FB_LEGACY_DIGAMMA_GLYPH,
                        .flags = PH_REG_SINGLE | FB_LEGACY_DIGAMMA_ICON | FB_LEGACY_DIGAMMA_SMOOTH | FB_LEGACY_DIGAMMA_DEADLINE};
     texture(&r, 0, UINT64_C(0x10a999ef905e45be), 256);
     assert(legacy_video_kind(&r, PH_REG_V3) == FB_LEGACY_DIGAMMA);
+    assert(legacy_video_kind(&r, shipped_v3_size) == FB_LEGACY_DIGAMMA);
+    assert(!legacy_video_kind(&r, shipped_v3_size - 1));
+    assert(!legacy_video_kind(&r, shipped_v3_size + 1));
     assert(!legacy_video_kind(&r, sizeof r));
     r.npics = 5;
     assert(!legacy_video_kind(&r, PH_REG_V3));
@@ -34,6 +39,7 @@ int main(void) {
     texture(&r, 3, UINT64_C(0x309204106ebbe89c), 128);
     texture(&r, 4, UINT64_C(0xe78eb4df0991acaf), 128);
     assert(legacy_video_kind(&r, PH_REG_V3) == FB_LEGACY_DIGAMMA);
+    assert(legacy_video_kind(&r, shipped_v3_size) == FB_LEGACY_DIGAMMA);
 
     A[0] = (struct app){.used = 1, .npics = 5, .legacy_video = FB_LEGACY_DIGAMMA, .legacy_flags = r.flags, .live_picture = 1};
     assert(legacy_video_caps(&A[0], 0) == 0xf0);
@@ -46,6 +52,8 @@ int main(void) {
                         .flags = PH_REG_SINGLE | FB_LEGACY_PLEXVIDEO_30FPS};
     texture(&r, 0, UINT64_C(0xdbf19eaef93e96f9), 256);
     assert(legacy_video_kind(&r, PH_REG_V3) == FB_LEGACY_PLEXVIDEO_CUSTOM);
+    assert(legacy_video_kind(&r, shipped_v3_size) == FB_LEGACY_PLEXVIDEO_CUSTOM);
+    assert(!legacy_video_kind(&r, sizeof r));
     A[1] = (struct app){.used = 1, .glyph = FB_LEGACY_PLEXVIDEO_GLYPH, .legacy_video = FB_LEGACY_PLEXVIDEO_CUSTOM,
                        .legacy_flags = r.flags, .live_picture = 1, .npics = 1};
     assert(legacy_video_caps(&A[1], 1) == 0x8c && legacy_video_interval(&A[1]) == 1.0 / 30.0);
@@ -54,6 +62,7 @@ int main(void) {
     assert(!legacy_video_caps(&A[1], 1));
     texture(&r, 0, UINT64_C(0x99bc66381bd5d511), 128);
     assert(legacy_video_kind(&r, PH_REG_V3) == FB_LEGACY_PLEXVIDEO);
+    assert(legacy_video_kind(&r, shipped_v3_size) == FB_LEGACY_PLEXVIDEO);
 
     struct ph_pad pad = {.h = {.type = PH_PAD, .token = 731, .slug = "digamma"},
                          .sequence = 19, .active = 1, .held = 0x5020}; // Triangle + Cross + Right

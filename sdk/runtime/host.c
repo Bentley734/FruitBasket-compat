@@ -1681,6 +1681,8 @@ static void net_poll(double t) {
                 a->legacy_flags = m.r.flags;
                 a->live_picture = 1;
                 a->live_page = 1;
+                L("app %s: legacy %s enabled (%u-byte registration)", a->slug,
+                  a->legacy_video == FB_LEGACY_DIGAMMA ? "video and controller" : "video", (unsigned)n);
             }
             L("app %s (%s) registered: id %x, glyph %u, %u events, screen %u bytes, %d pictures", a->slug, a->name, a->id, a->glyph, a->nev, a->ssize, a->npics);
             reply(a, &from, PH_ACK, a->slug, a->token); continue;

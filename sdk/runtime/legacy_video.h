@@ -4,6 +4,7 @@
 #include "digamma_controls.h"
 
 enum {
+    FB_LEGACY_REG_PADDED_SIZE = 672,
     FB_LEGACY_DIGAMMA = 1,
     FB_LEGACY_PLEXVIDEO,
     FB_LEGACY_PLEXVIDEO_CUSTOM,
@@ -23,13 +24,17 @@ enum {
     FB_LEGACY_CAP_SKIN = 0x02,
 };
 
+_Static_assert(PH_REG_V3 == 668, "legacy registration field layout");
+
 static inline int legacy_slot(const struct ph_reg *r, unsigned i, uint64_t key, unsigned side) {
     return r->pic_key[i] == key && r->pic_w[i] == side && r->pic_h[i] == side &&
            r->pic_fmt[i] == 0x62 && r->pic_size[i] == side * side;
 }
 
 static inline unsigned legacy_video_kind(const struct ph_reg *r, size_t len) {
-    if (len != PH_REG_V3 || r->npages != 1 || !(r->flags & PH_REG_SINGLE)) return 0;
+    // The shipped x64 clients send sizeof their v3 struct, including four trailing padding bytes.
+    if (len != PH_REG_V3 && len != FB_LEGACY_REG_PADDED_SIZE) return 0;
+    if (r->npages != 1 || !(r->flags & PH_REG_SINGLE)) return 0;
 
     if (!strcmp(r->h.slug, "digamma")) {
         static const uint64_t skins[] = {
