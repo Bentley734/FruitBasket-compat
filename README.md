@@ -1,6 +1,8 @@
 # FruitBasket Compat
 
-Compat19 keeps the FruitBasket 0.2.3 merge and fixes registration for the existing Digamma and Plex Video apps. It accepts both layouts of their version 3 registration, including the padding used in the released PS5 builds. Launch the updated host after a fresh PS5 boot.
+Compat20 keeps the FruitBasket 0.2.3 merge and the registration fix for existing Digamma and Plex Video apps. It adds a Leonida profile that leaves FruitBasket's optional closed-phone native-call hook disabled. This avoids changing the routine Leonida verifies at startup.
+
+For a Leonida session, start from a fresh PS5 boot and load the Leonida profile as the only FruitBasket host before GTA. The profile keeps the phone, game-controller, and live-picture APIs. Closed-phone native calls, the SDK game-heap allocator, and automatic host handover are unavailable in this profile.
 
 FruitBasket 0.2.3 requires a newer FruityMusic radio or PedSwitcher payload before auto-starting those packages. This also affects the older Vault radio packaged under the `fruityfish_radio` slug.
 
@@ -60,6 +62,8 @@ On Windows, run the compatibility builder with the PS5 payload SDK, an LLVM-MinG
 ```powershell
 python sdk/tools/build_compat_windows.py --sdk C:/path/to/ps5-payload-sdk --llvm C:/path/to/llvm/bin --nasm C:/path/to/nasm.exe
 ```
+
+Add `--leonida` to produce the Leonida profile in `sdk/build/leonida/`. With Make, run `make -C sdk FB_LEONIDA_PROFILE=1`.
 
 ## Publish your app
 

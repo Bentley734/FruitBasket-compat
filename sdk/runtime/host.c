@@ -42,6 +42,10 @@
 #include <dirent.h>
 #include <ps5/kernel.h>
 #include "copy_bounds.h"
+
+#ifndef FB_LEONIDA_PROFILE
+#define FB_LEONIDA_PROFILE 0
+#endif
 #include "proto.h"
 #include "files.h"           // framework edit programs (launcher, home, tile) + the needles the load cave finds files by
 #include "caves.h"
@@ -398,7 +402,10 @@ static void apps_unplace(void) { g_abump = TOTAL; for (int k = 0; k < PH_MAXAPPS
 #define PARAM "/system_data/priv/appmeta/" TITLE "/param.json"
 static const struct { const char *name; uint64_t site; uint32_t crc; } SITES[] = {
     {"load", SITE, 0xe396e7eb}, {"event", ESITE, 0x70acf1b9}, {"walker", WSITE, 0xc46425f2}, {"notify", NSITE, 0x61d0b7da},
-    {"always-on", PSITE, 0xcf7c7ea3}};
+#if !FB_LEONIDA_PROFILE
+    {"always-on", PSITE, 0xcf7c7ea3},
+#endif
+};
 static uint32_t crc32c(const uint8_t *b, size_t n) {
     uint32_t c = 0xffffffffu;
     for (size_t i = 0; i < n; i++) { c ^= b[i]; for (int k = 0; k < 8; k++) c = c & 1 ? (c >> 1) ^ 0x82f63b78u : c >> 1; }
@@ -485,6 +492,15 @@ static unsigned pp_mask(int ps) {   // HCORE, and H_PP when its site is ours wit
     uint8_t c[SB2_N]; if (prw(SPRING2, c, SB2_N, 0) || memcmp(c, g_sb2, SB2_N)) { L("always-on hook: the game's springboard is another build's: left as it is until a game restart"); return HCORE; }
     return HALL;
 }
+static unsigned pp_probe(int *site) {
+    if (FB_LEONIDA_PROFILE) {
+        // The loader checks this routine before attaching. Leave it to the game.
+        *site = -1;
+        return HCORE;
+    }
+    *site = pp_site();
+    return pp_mask(*site);
+}
 // The app screen the earlier phoned had in TAB[3] (the app the phone shows, or showed last): matched with phoned/seen to
 // the app's slug (onscr_match), which is made the active app again once it registers with this phoned. An older phoned
 // (0.2.0) hands nothing over: FruitBasket's own update page stayed on screen with no active app here, so its values
@@ -503,7 +519,7 @@ static int adopt(void) {   // every site jumps to our springboards: an earlier p
     if (prw(SPRING, cur, SB_N, 0)) return -1;
     onscr_keep();
     if (memcmp(cur, g_sb, SB_N)) { L("the game's hook springboards are another build's: this phoned's hooks wait for a game restart"); g_legacy = 1; stale_write(); return -2; }
-    int ps = pp_site(); unsigned mask = pp_mask(ps);
+    int ps; unsigned mask = pp_probe(&ps);
     unsigned upd = 0; int relayout = rdw(CTLVER) != CTL_LAYOUT;
     for (int h = 0; h < NHOOK; h++) if ((mask >> h & 1) && (relayout || !hook_same(h))) upd |= 1u << h;
     if (upd) {
@@ -558,7 +574,7 @@ static int install(void) {   // into one game session; 0 = hooks in (or adopted)
     if (prw(SPRING, g_sb, SB_N, 1) || prw(SPRING, cur, SB_N, 0) || memcmp(cur, g_sb, SB_N)) { L("springboard write failed"); return -1; }
     int e = 0; for (int h = 0; h < NCORE; h++) e |= prw(HK[h].site, j[h], 8, 1);
     if (e) { L("hook site write failed: off (the sites written run the game's own code)"); return -2; }
-    { int ps = pp_site(); g_hmask = pp_mask(ps); if (ps == 0 && !pp_add()) g_hmask |= 1u << H_PP; }
+    { int ps; g_hmask = pp_probe(&ps); if (ps == 0 && !pp_add()) g_hmask |= 1u << H_PP; }
     usleep(SETTLE_US);
     if (hooks_on(g_hmask)) { L("hooks: could not turn them on"); return -1; }   // (the retry adopts them)
     g_nt = 1; L("hooks in (springboards %s, layout %08x): %d framework files, %u bytes to allocate", SB_ID, CTL_LAYOUT, NFILES, TOTAL + APPAREA);
@@ -1515,6 +1531,7 @@ static uint64_t dp_heap(void) {   // operator new(DP_SIZE) on a script thread: 0
     return done ? ret : 0;
 }
 static int dp_alloc(const char *tag, uint32_t len, uint64_t *out) {
+    if (FB_LEONIDA_PROFILE) return PH_CODE_NOPOOL;
     if (g_pid <= 0 || !g_cr3) return PH_CODE_NOGAME;
     if (!len || len > DP_SIZE || !tag[0] || strchr(tag, ' ') || strchr(tag, '\n')) return PH_CODE_BAD;
     if (!cp_session()) return PH_CODE_NOPOOL;
@@ -2121,6 +2138,7 @@ static long g_tinst;   // the installed phoned package's build stamp (host_newer
 __attribute__((used)) static const char fb_spring[] = "FBSPRING:" SB_ID;   // (in the ELF: a phoned with these springboards takes over mid-game)
 static int g_insthot;  // the installed phoned has them
 static int host_newer(char ver[24], char restart[16]) {   // the installed phoned package: newer than this one, not bad
+    if (FB_LEONIDA_PROFILE) return 0;   // an automatic switch to the standard host can bring back the conflict
     char *j = fb_slurp(HOSTPKG "/app.json", 8192, NULL); ver[0] = 0; fb_json_str(j, "version", ver, 24);
     if (restart) { restart[0] = 0; fb_json_str(j, "restart", restart, 16); } free(j);
     struct stat st; int c = ver[0] ? fb_vercmp(ver, PHONED_VERSION) : -1;
@@ -2238,7 +2256,12 @@ int main(void) {
     g_f = fopen(PDIR "/phoned.log", "a"); unlink(PDIR "/stop");
     L("---- FruitBasket %s phoned %s start (protocol %d, %d framework files, %u bytes)", FB_VERSION, PHONED_VERSION, PH_VER, NFILES, TOTAL + APPAREA);
     if (handoff("start")) { if (g_f) fclose(g_f); return 0; }   // a newer phoned is installed: it runs instead
-    fb_put(PDIR "/version", PHONED_VERSION " hot apps nc code data live\n", strlen(PHONED_VERSION " hot apps nc code data live\n"));   // (FruitBasket shows it: Installed; "hot": a newer phoned with these springboards takes over while the game runs; "apps": app updates show at once (PH_REG_TAGGED), FruitBasket's own once you leave it; "nc": native calls with the phone closed (NCREQ 4, pp.asm))
+    const char *version = FB_LEONIDA_PROFILE ? PHONED_VERSION " apps code live\n" : PHONED_VERSION " hot apps nc code data live\n";
+    fb_put(PDIR "/version", version, strlen(version));
+    if (FB_LEONIDA_PROFILE) {
+        unlink(PDIR "/nc");
+        L("Leonida profile: closed-phone native calls and automatic host handover disabled");
+    }
     unlink(PDIR "/stale");
     { char c[64]; int n = snprintf(c, sizeof c, "ctl %#llx %08x\n", (unsigned long long)CTL, CTL_LAYOUT); fb_put(FB_CTL_FILE, c, (size_t)n); }   // (apps: fbutil.h fb_ctl)
     ids_load();
